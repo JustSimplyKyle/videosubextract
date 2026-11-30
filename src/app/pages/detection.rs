@@ -47,8 +47,7 @@
 //! state; these are current implementation choices, not requirements of the
 //! notification protocol.
 
-use crate::app::ReportLike;
-use crate::impl_report_residual;
+use crate::app::Outcome;
 use cosmic::widget::text_editor;
 use cosmic::{Apply, Element};
 use iced::futures::StreamExt;
@@ -412,21 +411,7 @@ pub enum Event {
     /// Ask the application to synchronize the export preview from `results()`.
     /// The source mutation is already committed; this event carries its scope.
     SyncWithPostProduction(ResultsChanged),
-    Run(Task<Message>),
-    Error(eyre::Report),
-    None,
 }
-
-impl ReportLike for Event {
-    fn err(e: eyre::Report) -> Self {
-        Self::Error(e)
-    }
-    fn none() -> Self {
-        Self::None
-    }
-}
-
-impl_report_residual!(Event);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum VirtualRowKey {
@@ -939,13 +924,13 @@ impl Model {
         self.result_viewport_height = 0.0;
     }
 
-    fn update(&mut self, message: Message, config: &Config) -> Event {
+    fn update(&mut self, message: Message, config: &Config) -> Outcome<Message, Event> {
         self.set_ocr_model(config.ocr_model.clone());
         match message {
             Message::Progress { timestamp } => {
                 self.progress_bar.set_position(timestamp.as_millis() as u64);
                 self.current_timestamp = timestamp;
-                Event::None
+                Outcome::None
             }
             Message::EventFound {
                 subtitle,
@@ -962,25 +947,25 @@ impl Model {
                         let previous = results.last_mut().unwrap().1;
                         *previous = DetectedText::new_with_editor(previous_id, subtitle, preview);
                     });
-                    return Event::SyncWithPostProduction(changed);
+                    return Outcome::Event(Event::SyncWithPostProduction(changed));
                 }
                 let id = DetectedTextId(self.next_result_id);
                 self.next_result_id = self.next_result_id.wrapping_add(1);
                 let changed = self
                     .results
                     .push(DetectedText::new_with_editor(id, subtitle, preview));
-                Event::SyncWithPostProduction(changed)
+                Outcome::Event(Event::SyncWithPostProduction(changed))
             }
             Message::SearchDone => {
                 self.state = State::Finished;
-                Event::None
+                Outcome::None
             }
             Message::SearchError(e) => {
                 self.state = State::Empty;
-                Event::Error(eyre::eyre!("subtitle search failed: {e}"))
+                Outcome::Error(eyre::eyre!("subtitle search failed: {e}"))
             }
-            Message::GoToPostProduction => Event::GoToPostProduction,
-            Message::GoToPrepare(x) => Event::GoToPrepare(x),
+            Message::GoToPostProduction => Outcome::Event(Event::GoToPostProduction),
+            Message::GoToPrepare(x) => Outcome::Event(Event::GoToPrepare(x)),
             Message::Scrolled {
                 at_end,
                 offset,
@@ -990,20 +975,20 @@ impl Model {
                 self.result_viewport_height = viewport_height;
                 if at_end {
                     self.scrollbar_jump_status = ScrollbarJumpStatus::NoShow;
-                    Event::None
+                    Outcome::None
                 } else if matches!(self.scrollbar_jump_status, ScrollbarJumpStatus::NoShow) {
                     self.scrollbar_jump_status = ScrollbarJumpStatus::TimeoutRunning;
 
-                    Event::Run(Task::perform(smol::Timer::after(JUMP_TO_END_DELAY), |_| {
+                    Outcome::Run(Task::perform(smol::Timer::after(JUMP_TO_END_DELAY), |_| {
                         Message::ShowJumpToEnd
                     }))
                 } else {
-                    Event::None
+                    Outcome::None
                 }
             }
             Message::JumpToEnd { id } => {
                 self.scrollbar_jump_status = ScrollbarJumpStatus::NoShow;
-                Event::Run(iced::widget::operation::scrollable::snap_to_end(
+                Outcome::Run(iced::widget::operation::scrollable::snap_to_end(
                     id,
                     Animation::Smooth,
                 ))
@@ -1012,7 +997,7 @@ impl Model {
                 if self.scrollbar_jump_status == ScrollbarJumpStatus::TimeoutRunning {
                     self.scrollbar_jump_status = ScrollbarJumpStatus::DisplayButton;
                 }
-                Event::None
+                Outcome::None
             }
             Message::Delete(id) => {
                 if let Some(DetectedTextIndex(index)) = self.result_index(id) {
@@ -1021,9 +1006,9 @@ impl Model {
                         .with_mut(|results| results.shift_remove_index(index).unwrap().1);
                     self.edit_history
                         .push(DetectedTextEdit::Delete { index, result });
-                    return Event::SyncWithPostProduction(changed);
+                    return Outcome::Event(Event::SyncWithPostProduction(changed));
                 }
-                Event::None
+                Outcome::None
             }
             Message::MergeWithPrevious(id) => {
                 if let Some(DetectedTextIndex(index)) = self.result_index(id)
@@ -1048,9 +1033,9 @@ impl Model {
                         previous_end_timestamp,
                         result,
                     });
-                    return Event::SyncWithPostProduction(changed);
+                    return Outcome::Event(Event::SyncWithPostProduction(changed));
                 }
-                Event::None
+                Outcome::None
             }
             Message::UndoEdit => {
                 if let Some(edit) = self.edit_history.pop() {
@@ -1075,9 +1060,9 @@ impl Model {
                             }
                         }
                     });
-                    return Event::SyncWithPostProduction(changed);
+                    return Outcome::Event(Event::SyncWithPostProduction(changed));
                 }
-                Event::None
+                Outcome::None
             }
             Message::SubtitleContentEdit { id, action } => {
                 if let Some(((), changed)) = self.results.with_mut_entry(id, |result| {
@@ -1086,19 +1071,19 @@ impl Model {
                         result.subtitle.set_text(content.text());
                     }
                 }) {
-                    return Event::SyncWithPostProduction(changed);
+                    return Outcome::Event(Event::SyncWithPostProduction(changed));
                 }
-                Event::None
+                Outcome::None
             }
             Message::ZoomIntoSubtitle { id } => {
                 self.zoomed_result_id = Some(id);
-                Event::None
+                Outcome::None
             }
             Message::CloseSubtitlePreview => {
                 self.zoomed_result_id = None;
-                Event::None
+                Outcome::None
             }
-            Message::None => Event::None,
+            Message::None => Outcome::None,
         }
     }
 
@@ -1221,9 +1206,107 @@ impl Model {
     }
 }
 
+/// Detection page model specialized for subtitles.
+pub struct Subtitles(Model);
+
+impl Default for Subtitles {
+    fn default() -> Self {
+        Self(Model::new(ExtractionTarget::Subtitles))
+    }
+}
+
+impl std::ops::Deref for Subtitles {
+    type Target = Model;
+
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+
+impl std::ops::DerefMut for Subtitles {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.0
+    }
+}
+
+impl Composition for Subtitles {
+    type Message = Message;
+    type Event = Outcome<Message, Event>;
+    type ViewContext<'a> = Duration;
+    type UpdateContext<'a> = &'a Config;
+    type SubscriptionContext<'a> = (f64, bool);
+
+    fn view<'a>(
+        &'a self,
+        video_duration: Self::ViewContext<'a>,
+    ) -> impl Widget<Self::Message> + 'a {
+        self.0.view(video_duration)
+    }
+
+    fn update(&mut self, message: Self::Message, config: Self::UpdateContext<'_>) -> Self::Event {
+        self.0.update(message, config)
+    }
+
+    fn subscription(
+        &self,
+        (video_frame_rate, active): Self::SubscriptionContext<'_>,
+    ) -> Subscription<Self::Message> {
+        self.0.subscription(video_frame_rate, active)
+    }
+}
+
+/// Detection page model specialized for chapters.
+pub struct Chapters(Model);
+
+impl Default for Chapters {
+    fn default() -> Self {
+        Self(Model::new(ExtractionTarget::Chapters))
+    }
+}
+
+impl std::ops::Deref for Chapters {
+    type Target = Model;
+
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+
+impl std::ops::DerefMut for Chapters {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.0
+    }
+}
+
+impl Composition for Chapters {
+    type Message = Message;
+    type Event = Outcome<Message, Event>;
+    type ViewContext<'a> = Duration;
+    type UpdateContext<'a> = &'a Config;
+    type SubscriptionContext<'a> = (f64, bool);
+
+    fn view<'a>(
+        &'a self,
+        video_duration: Self::ViewContext<'a>,
+    ) -> impl Widget<Self::Message> + 'a {
+        self.0.view(video_duration)
+    }
+
+    fn update(&mut self, message: Self::Message, config: Self::UpdateContext<'_>) -> Self::Event {
+        self.0.update(message, config)
+    }
+
+    fn subscription(
+        &self,
+        (video_frame_rate, active): Self::SubscriptionContext<'_>,
+    ) -> Subscription<Self::Message> {
+        self.0.subscription(video_frame_rate, active)
+    }
+}
+
 impl Composition for Model {
     type Message = Message;
-    type Event = Event;
+    type Event = Outcome<Message, Event>;
     type ViewContext<'a> = Duration;
     type UpdateContext<'a> = &'a Config;
     /// The video frame rate, and whether this model's page is showing.

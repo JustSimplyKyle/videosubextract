@@ -1,5 +1,4 @@
-use crate::impl_report_residual;
-use crate::{app::ReportLike, apply_traits::ApplyConditional};
+use crate::{app::Outcome, apply_traits::ApplyConditional};
 use iced::Color;
 use iced::font::Weight;
 use std::sync::LazyLock;
@@ -100,23 +99,9 @@ impl SettingsMessage {
 #[derive(Debug)]
 pub enum Event {
     StartSubtitleSearch(std::path::PathBuf, Option<iced::Rectangle>),
-    Run(Task<Message>),
     CopySelectionDimensions(String),
     OpenSettings,
-    Error(eyre::Report),
-    None,
 }
-
-impl ReportLike for Event {
-    fn err(e: eyre::Report) -> Self {
-        Self::Error(e)
-    }
-    fn none() -> Self {
-        Self::None
-    }
-}
-
-impl_report_residual!(Event);
 
 const fn playback_map(x: video_player_widget::PlayerMessage) -> Message {
     Message::VideoPlayer(video_player_widget::Message::Playback(x))
@@ -208,19 +193,19 @@ impl Model {
         })
     }
 
-    fn update(&mut self, message: Message, config: &mut Config) -> Event {
+    fn update(&mut self, message: Message, config: &mut Config) -> Outcome<Message, Event> {
         let needs_recompute = Self::scaled_selection_needs_recomputation(&message);
 
         let task = match message {
             Message::ResetSelection => {
                 self.screenshot_selection = None;
                 self.canvas_generation = self.canvas_generation.wrapping_add(1);
-                Event::None
+                Outcome::None
             }
             Message::Canvas(x) => match x {
                 selection_canvas::Message::ScreenshotRegion(rectangle) => {
                     self.screenshot_selection = rectangle;
-                    Event::None
+                    Outcome::None
                 }
                 selection_canvas::Message::CanvasSize(rectangle) => {
                     self.screenshot_selection = self.screenshot_selection.map(|selection| {
@@ -231,23 +216,23 @@ impl Model {
                         )
                     });
                     self.canvas_dimensions = rectangle;
-                    Event::None
+                    Outcome::None
                 }
             },
-            Message::VideoPlayer(message) => match self.video_player.update(message, ()) {
-                video_player_widget::Event::Run(task) => Event::Run(task.map(Message::VideoPlayer)),
-                video_player_widget::Event::Error(error) => Event::Error(error),
-                video_player_widget::Event::None => Event::None,
-            },
+            Message::VideoPlayer(message) => self
+                .video_player
+                .update(message, ())
+                .map(Message::VideoPlayer)
+                .passthrough(),
             Message::CopySelectionDimensions(dimensions) => {
-                Event::CopySelectionDimensions(dimensions)
+                Outcome::Event(Event::CopySelectionDimensions(dimensions))
             }
-            Message::OpenSettings => Event::OpenSettings,
+            Message::OpenSettings => Outcome::Event(Event::OpenSettings),
             Message::SetCompactSettings(compact) => {
                 self.compact_settings = compact;
-                Event::None
+                Outcome::None
             }
-            Message::ConfigWriteError(error) => Event::Error(eyre::eyre!(error)),
+            Message::ConfigWriteError(error) => Outcome::Error(eyre::eyre!(error)),
             Message::SelectProcessingResolution(id) => {
                 self.processing_resolutions.activate(id);
                 self.update(
@@ -268,14 +253,14 @@ impl Model {
             }
             Message::ToggleOriginalCppSettings => {
                 self.original_cpp_expanded = !self.original_cpp_expanded;
-                Event::None
+                Outcome::None
             }
             Message::StartSubtitleDisplay => match &self.video_player {
-                Some(player) => Event::StartSubtitleSearch(
+                Some(player) => Outcome::Event(Event::StartSubtitleSearch(
                     player.path().clone(),
                     self.screenshot_selection_scaled,
-                ),
-                None => Event::None,
+                )),
+                None => Outcome::None,
             },
 
             Message::Settings(message) => {
@@ -305,7 +290,7 @@ impl Model {
                     }
                 }
                 CONFIG_WRITE_CHANNEL.0.try_send(message)?;
-                Event::None
+                Outcome::None
             }
         };
 
@@ -888,7 +873,7 @@ fn config_write_stream_from(
 
 impl Composition for Model {
     type Message = Message;
-    type Event = Event;
+    type Event = Outcome<Message, Event>;
     type ViewContext<'a> = &'a Config;
     type UpdateContext<'a> = &'a mut Config;
     type SubscriptionContext<'a> = ();
@@ -949,7 +934,7 @@ mod tests {
 
         assert_eq!(*model.processing_resolutions.active_data(), resolution);
         assert_eq!(config.processing_resolution, resolution);
-        assert!(matches!(event, Event::None), "{:#?}", event);
+        assert!(matches!(event, Outcome::None), "{:#?}", event);
     }
 
     #[test]
@@ -1020,7 +1005,10 @@ mod tests {
         let mut config = Config::default();
         for error in errors {
             assert!(matches!(error, Message::ConfigWriteError(_)));
-            assert!(matches!(model.update(error, &mut config), Event::Error(_)));
+            assert!(matches!(
+                model.update(error, &mut config),
+                Outcome::Error(_)
+            ));
         }
     }
 
@@ -1033,7 +1021,7 @@ mod tests {
         let event = model.update(Message::ToggleOriginalCppSettings, &mut config);
 
         assert!(model.original_cpp_expanded);
-        assert!(matches!(event, Event::None));
+        assert!(matches!(event, Outcome::None));
     }
 
     #[test]

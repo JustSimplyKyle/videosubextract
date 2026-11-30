@@ -1,6 +1,5 @@
 use super::detection::{self, DetectedTextTableConfig};
-use crate::app::{Composition, format_duration};
-use crate::{app::ReportLike, impl_report_residual};
+use crate::app::{Composition, Outcome, format_duration};
 use cosmic::{
     Apply,
     widget::{self, segmented_button::SingleSelectModel},
@@ -121,8 +120,8 @@ pub struct Model {
     opencc_enabled: bool,
     opencc_mode: usize,
     preserve_line_breaks: bool,
-    subtitles_preview: detection::Model,
-    chapters_preview: detection::Model,
+    subtitles_preview: detection::Subtitles,
+    chapters_preview: detection::Chapters,
     conversion_generation: u64,
     transformation_inputs: TransformationInputs,
 }
@@ -153,8 +152,8 @@ impl Default for Model {
             opencc_enabled: false,
             opencc_mode: 0,
             preserve_line_breaks: true,
-            subtitles_preview: detection::Model::new(ExtractionTarget::Subtitles),
-            chapters_preview: detection::Model::new(ExtractionTarget::Chapters),
+            subtitles_preview: detection::Subtitles::default(),
+            chapters_preview: detection::Chapters::default(),
             conversion_generation: 0,
             transformation_inputs: Arc::default(),
         }
@@ -189,22 +188,8 @@ pub enum Message {
 }
 
 pub enum Event {
-    Run(Task<Message>),
     Toast(String),
-    Error(eyre::Report),
-    None,
 }
-
-impl ReportLike for Event {
-    fn err(e: eyre::Report) -> Self {
-        Self::Error(e)
-    }
-    fn none() -> Self {
-        Self::None
-    }
-}
-
-impl_report_residual!(Event);
 
 impl Model {
     /// Synchronize the export snapshot after a source change or page entry.
@@ -256,14 +241,14 @@ impl Model {
         let _ = self.update(Message::Request, config);
     }
 
-    const fn preview(&self, target: ExtractionTarget) -> &detection::Model {
+    fn preview(&self, target: ExtractionTarget) -> &detection::Model {
         match target {
             ExtractionTarget::Subtitles => &self.subtitles_preview,
             ExtractionTarget::Chapters => &self.chapters_preview,
         }
     }
 
-    const fn preview_mut(&mut self, target: ExtractionTarget) -> &mut detection::Model {
+    fn preview_mut(&mut self, target: ExtractionTarget) -> &mut detection::Model {
         match target {
             ExtractionTarget::Subtitles => &mut self.subtitles_preview,
             ExtractionTarget::Chapters => &mut self.chapters_preview,
@@ -415,24 +400,24 @@ impl Model {
         })
     }
 
-    fn update(&mut self, message: Message, config: &Config) -> Event {
+    fn update(&mut self, message: Message, config: &Config) -> Outcome<Message, Event> {
         match message {
             Message::SelectTrack(id) => {
                 self.tracks.activate(id);
                 self.formats = ExportFormat::formats(self.shown_track());
-                Event::Run(Task::none())
+                Outcome::None
             }
             Message::SelectFormat(id) => {
                 self.formats.activate(id);
-                Event::Run(Task::none())
+                Outcome::None
             }
             Message::SelectPreviewMode(id) => {
                 self.preview_modes.activate(id);
-                Event::Run(Task::none())
+                Outcome::None
             }
             Message::FilenameChanged(filename) => {
                 self.filename = filename;
-                Event::Run(Task::none())
+                Outcome::None
             }
             Message::ToggleOpenCc(enabled) => {
                 self.opencc_enabled = enabled;
@@ -453,20 +438,15 @@ impl Model {
                 self.update(Message::Request, config)
             }
             Message::Preview(target, message) => {
-                match self.preview_mut(target).update(message, config) {
-                    detection::Event::Run(task) => {
-                        Event::Run(task.map(move |message| Message::Preview(target, message)))
-                    }
-                    detection::Event::Error(error) => Event::Error(error),
-                    detection::Event::GoToPostProduction
-                    | detection::Event::None
-                    | detection::Event::GoToPrepare(_)
-                    | detection::Event::SyncWithPostProduction(_) => Event::Run(Task::none()),
-                }
+                let _ = self
+                    .preview_mut(target)
+                    .update(message, config)
+                    .map(move |message| Message::Preview(target, message))?;
+                Outcome::None
             }
             Message::Request => {
                 self.conversion_generation = self.conversion_generation.wrapping_add(1);
-                Event::Run(Task::none())
+                Outcome::None
             }
             Message::Transformed {
                 generation,
@@ -477,13 +457,13 @@ impl Model {
                 if generation == self.conversion_generation {
                     self.preview_mut(target).set_transformed_text(id, text);
                 }
-                Event::Run(Task::none())
+                Outcome::None
             }
             Message::TransformationError { generation, error } => {
                 if generation == self.conversion_generation {
-                    Event::Error(eyre::eyre!(error))
+                    Outcome::Error(eyre::eyre!(error))
                 } else {
-                    Event::Run(Task::none())
+                    Outcome::None
                 }
             }
             Message::Export => {
@@ -495,7 +475,7 @@ impl Model {
                 } else {
                     fl!("subtitle-file")
                 };
-                Event::Run(Task::perform(
+                Outcome::Run(Task::perform(
                     async move {
                         let file = AsyncFileDialog::new()
                             .add_filter(filter_name, &[extension])
@@ -515,13 +495,13 @@ impl Model {
                 ))
             }
             Message::ExportSaved(result) => match result {
-                Ok(Some(path)) => Event::Toast(fl!(
+                Ok(Some(path)) => Outcome::Event(Event::Toast(fl!(
                     "successfully-saved-subtitles",
                     path = path.display().to_string()
-                )),
-                Ok(None) => Event::Run(Task::none()),
+                ))),
+                Ok(None) => Outcome::None,
                 Err(error) => {
-                    Event::Error(eyre::eyre!("writing the subtitle file failed: {error}"))
+                    Outcome::Error(eyre::eyre!("writing the subtitle file failed: {error}"))
                 }
             },
             Message::EmbedIntoVideo => {
@@ -536,7 +516,7 @@ impl Model {
                     .extension()
                     .map_or_else(|| "mkv".into(), |ext| ext.to_string_lossy().into_owned());
                 let filename = format!("{}.embedded.{extension}", self.filename.trim());
-                Event::Run(Task::perform(
+                Outcome::Run(Task::perform(
                     async move {
                         let mut dialog = AsyncFileDialog::new()
                             .add_filter(fl!("video"), &[extension.as_str()])
@@ -560,12 +540,14 @@ impl Model {
                 ))
             }
             Message::EmbedFinished(result) => match result {
-                Ok(Some(path)) => Event::Toast(fl!(
+                Ok(Some(path)) => Outcome::Event(Event::Toast(fl!(
                     "embedded-into-video",
                     path = path.display().to_string()
-                )),
-                Ok(None) => Event::Run(Task::none()),
-                Err(error) => Event::Error(eyre::eyre!("embedding into the video failed: {error}")),
+                ))),
+                Ok(None) => Outcome::None,
+                Err(error) => {
+                    Outcome::Error(eyre::eyre!("embedding into the video failed: {error}"))
+                }
             },
         }
     }
@@ -755,9 +737,11 @@ impl Model {
 
         let searching =
             sources.subtitles.state.is_search_active() || sources.chapters.state.is_search_active();
-        let source_for = |target| match target {
-            ExtractionTarget::Subtitles => sources.subtitles,
-            ExtractionTarget::Chapters => sources.chapters,
+        let source_for = |target| -> &detection::Model {
+            match target {
+                ExtractionTarget::Subtitles => sources.subtitles,
+                ExtractionTarget::Chapters => sources.chapters,
+            }
         };
         let export_disabled =
             source_for(shown).state.is_search_active() || preview_results.results().is_empty();
@@ -776,7 +760,7 @@ impl Model {
 
     fn view<'a>(&'a self, sources: ViewArgs<'a>) -> impl Widget<Message> + 'a {
         let spacing = cosmic::theme::spacing();
-        let shown = match self.shown_track() {
+        let shown: &detection::Model = match self.shown_track() {
             ExtractionTarget::Subtitles => sources.subtitles,
             ExtractionTarget::Chapters => sources.chapters,
         };
@@ -807,15 +791,15 @@ impl Model {
 }
 
 pub(in crate::app) struct ViewArgs<'a> {
-    pub subtitles: &'a detection::Model,
-    pub chapters: &'a detection::Model,
+    pub subtitles: &'a detection::Subtitles,
+    pub chapters: &'a detection::Chapters,
     pub video_path: Option<&'a PathBuf>,
 }
 
 impl Composition for Model {
     type Message = Message;
 
-    type Event = Event;
+    type Event = Outcome<Message, Event>;
 
     type ViewContext<'a> = ViewArgs<'a>;
 
@@ -1163,7 +1147,7 @@ mod tests {
             },
             &config,
         );
-        let detection::Event::SyncWithPostProduction(changed) = event else {
+        let Outcome::Event(detection::Event::SyncWithPostProduction(changed)) = event else {
             panic!("append should request synchronization");
         };
         model.sync(subtitles_source(source.results()), changed, &config);

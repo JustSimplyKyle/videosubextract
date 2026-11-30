@@ -1,5 +1,5 @@
 use super::*;
-use crate::{app::ReportLike, impl_report_residual};
+use crate::app::Outcome;
 use cosmic::Apply;
 use eyre::Context;
 use iced::advanced::graphics::core::length::Constraint;
@@ -60,34 +60,6 @@ pub enum PlayerMessage {
     PauseToggle,
 }
 
-pub enum Event<M = Message> {
-    Run(Task<M>),
-    Error(eyre::Report),
-    None,
-}
-
-impl<M> ReportLike for Event<M> {
-    fn err(e: eyre::Report) -> Self {
-        Self::Error(e)
-    }
-    fn none() -> Self {
-        Self::None
-    }
-}
-
-impl_report_residual!(Event);
-impl_report_residual!(Event<PlayerMessage>);
-
-impl<M: Send + 'static> Event<M> {
-    fn map<N: Send + 'static>(self, f: impl Fn(M) -> N + Send + Sync + 'static) -> Event<N> {
-        match self {
-            Self::Run(task) => Event::Run(task.map(f)),
-            Self::Error(error) => Event::Error(error),
-            Self::None => Event::None,
-        }
-    }
-}
-
 impl Player {
     pub fn load(path: PathBuf) -> eyre::Result<Self> {
         let input =
@@ -110,7 +82,7 @@ impl Player {
     }
 }
 
-fn update(model: &mut Model, message: Message) -> Event {
+fn update(model: &mut Model, message: Message) -> Outcome<Message> {
     match message {
         Message::Loading(LoadingMessage::PickVideo) => Task::perform(
             async move {
@@ -125,22 +97,22 @@ fn update(model: &mut Model, message: Message) -> Event {
             },
             |path| Message::Loading(LoadingMessage::VideoFilePicked(path)),
         )
-        .apply(Event::Run),
+        .apply(Outcome::Run),
         Message::Loading(
             LoadingMessage::VideoFilePicked(Some(path)) | LoadingMessage::LoadVideo(path),
         ) => {
             // Build the replacement first so a failed load preserves the current video.
             *model = Some(Player::load(path)?);
-            Event::None
+            Outcome::None
         }
-        Message::Loading(LoadingMessage::VideoFilePicked(None)) => Event::None,
+        Message::Loading(LoadingMessage::VideoFilePicked(None)) => Outcome::None,
         Message::Playback(message) => {
             let Some(player) = model.as_mut() else {
-                return Event::None;
+                return Outcome::None;
             };
             if let PlayerMessage::VideoError(error) = message {
                 *model = None;
-                return Event::Error(eyre::eyre!("video playback failed: {error}"));
+                return Outcome::Error(eyre::eyre!("video playback failed: {error}"));
             }
             player.update(message).map(Message::Playback)
         }
@@ -173,7 +145,7 @@ impl Player {
         self.paused.load(Ordering::Relaxed)
     }
 
-    fn update(&mut self, message: PlayerMessage) -> Event<PlayerMessage> {
+    fn update(&mut self, message: PlayerMessage) -> Outcome<PlayerMessage> {
         match message {
             PlayerMessage::VideoFrame {
                 image: frame,
@@ -204,16 +176,16 @@ impl Player {
                             result.map_err(|error| error.to_string()).map(|x| (x, size)),
                         )
                     })
-                    .apply(Event::Run)
+                    .apply(Outcome::Run)
             }
             PlayerMessage::VideoFrameAllocated(allocation) => {
                 self.is_allocating_frame = false;
                 match allocation {
                     Ok(allocation) => {
                         self.video_allocation = Some(allocation);
-                        Event::None
+                        Outcome::None
                     }
-                    Err(error) => Event::Error(eyre::eyre!(
+                    Err(error) => Outcome::Error(eyre::eyre!(
                         "failed to allocate video frame on GPU: {error}"
                     )),
                 }
@@ -230,22 +202,22 @@ impl Player {
             }
             PlayerMessage::SeekAbsolute(duration) => self.seek(duration.min(self.video_duration())),
             PlayerMessage::VideoError(error) => {
-                Event::Error(eyre::eyre!("video playback failed: {error}"))
+                Outcome::Error(eyre::eyre!("video playback failed: {error}"))
             }
             PlayerMessage::PauseToggle => {
                 self.paused
                     .update(Ordering::Relaxed, Ordering::Relaxed, |x| !x);
-                Event::None
+                Outcome::None
             }
         }
     }
 
-    pub fn seek(&mut self, target: Duration) -> Event<PlayerMessage> {
+    pub fn seek(&mut self, target: Duration) -> Outcome<PlayerMessage> {
         self.video_controller
             .seek_absolute(target)
             .wrap_err_with(|| format!("seeking to {:.2}s", target.as_secs_f64()))?;
         self.pending_seek = Some(target);
-        Event::None
+        Outcome::None
     }
 
     pub fn video_duration(&self) -> Duration {
@@ -421,7 +393,7 @@ fn video_frame_stream(
 
 impl Composition for Model {
     type Message = Message;
-    type Event = Event;
+    type Event = Outcome<Message>;
     type ViewContext<'a> = ();
     type UpdateContext<'a> = ();
     type SubscriptionContext<'a> = ();

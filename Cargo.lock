@@ -6331,6 +6331,7 @@ dependencies = [
  "cosmic-theme",
  "dioxus-asset-resolver",
  "dioxus-cli-config",
+ "eyre",
  "freedesktop-icon-assets",
  "iced",
  "iced_test",

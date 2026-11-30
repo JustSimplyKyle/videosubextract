@@ -1,14 +1,21 @@
 //! Upstream-iced presentation layer for VideoSubExtract.
-#![feature(iter_intersperse, default_field_values)]
+#![feature(
+    iter_intersperse,
+    default_field_values,
+    try_trait_v2,
+    try_trait_v2_residual
+)]
 
 extern crate self as vse_ui;
 
 pub use iced;
 pub type Element<'a, Message> = iced::Element<'a, Message, theme::Theme>;
+pub use outcome::Outcome;
 pub use theme::Theme;
 
 pub mod components;
 pub mod motion;
+pub mod outcome;
 pub mod shell;
 pub mod theme;
 pub mod widget;
