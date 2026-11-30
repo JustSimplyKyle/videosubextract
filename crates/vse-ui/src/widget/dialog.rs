@@ -8,7 +8,6 @@
 
 use std::marker::PhantomData;
 
-use super::auto_widget::{AutoWidget, IntoWidget};
 use crate::{
     Apply,
     motion::{EarlyExitMotion, Motion, SpringConfig, presets},
@@ -28,27 +27,19 @@ const EXIT_THRESHOLD: f32 = 0.01;
 pub fn dialog<'a, Message, W, C, Renderer>(
     open: bool,
     content: C,
-) -> Dialog<'a, Message, C, Renderer>
+) -> impl Widget<Message, Theme, Renderer> + 'a
 where
     Message: 'a,
     C: Fn() -> W + 'a,
     W: Widget<Message, Theme, Renderer> + 'a,
     Renderer: renderer::Renderer + 'a,
 {
-    AutoWidget::from_builder(Builder {
-        open,
-        content,
-        config: presets::quick(),
-        types: PhantomData,
-    })
+    Dialog::new(open, content).build()
 }
 
 /// The parent owns requested visibility; the transition's tree state owns
 /// displayed visibility.
-pub type Dialog<'a, Message, C, Renderer = iced::Renderer> =
-    AutoWidget<Builder<'a, Message, C, Renderer>>;
-
-pub struct Builder<'a, Message, C, Renderer> {
+pub struct Dialog<'a, Message, C, Renderer = iced::Renderer> {
     open: bool,
     content: C,
     config: SpringConfig,
@@ -62,30 +53,24 @@ where
     W: Widget<Message, Theme, Renderer> + 'a,
     Renderer: renderer::Renderer + 'a,
 {
+    pub fn new(open: bool, content: C) -> Self {
+        Self {
+            open,
+            content,
+            config: presets::quick(),
+            types: PhantomData,
+        }
+    }
+
     /// Changes apply on the next frame, keeping the current motion.
     #[must_use]
-    pub fn with_config(self, config: SpringConfig) -> Self {
-        self.map_builder(|mut dialog| {
-            dialog.config = config;
-            dialog
-        })
+    pub fn with_config(mut self, config: SpringConfig) -> Self {
+        self.config = config;
+        self
     }
-}
 
-impl<'a, Message, W, C, Renderer> IntoWidget for Builder<'a, Message, C, Renderer>
-where
-    Message: 'a,
-    C: Fn() -> W + 'a,
-    W: Widget<Message, Theme, Renderer> + 'a,
-    Renderer: renderer::Renderer + 'a,
-{
-    type Message = Message;
-    type Theme = Theme;
-    type Renderer = Renderer;
-    type Widget = impl Widget<Message, Theme, Renderer> + 'a;
-
-    fn into_widget(self) -> Self::Widget {
-        let Builder {
+    pub fn build(self) -> impl Widget<Message, Theme, Renderer> + 'a {
+        let Self {
             open,
             content,
             config,

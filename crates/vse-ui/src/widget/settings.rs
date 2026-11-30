@@ -5,7 +5,6 @@ use iced::{Alignment, Element, Fill, Length, Renderer, Theme};
 use crate::components::MessageEmitter;
 use crate::widget::switch;
 use crate::widget::text::title3;
-use crate::widget::{AutoWidget, IntoWidget};
 
 #[must_use]
 pub fn view_column<'a, Message: 'a>(
@@ -25,44 +24,31 @@ pub fn view_column<'a, Message: 'a>(
 
 #[must_use]
 pub fn section<'a, Message: 'a>() -> Section<'a, Message> {
-    AutoWidget::from_builder(SectionBuilder {
+    Section {
         title: None,
         items: Vec::new(),
-    })
+    }
 }
 
-pub type Section<'a, Message> = AutoWidget<SectionBuilder<'a, Message>>;
-
-pub struct SectionBuilder<'a, Message> {
+pub struct Section<'a, Message> {
     title: Option<String>,
     items: Vec<Element<'a, Message>>,
 }
 
 impl<'a, Message: 'a> Section<'a, Message> {
     #[must_use]
-    pub fn title(self, title: impl Into<String>) -> Self {
-        self.map_builder(|mut section| {
-            section.title = Some(title.into());
-            section
-        })
+    pub fn title(mut self, title: impl Into<String>) -> Self {
+        self.title = Some(title.into());
+        self
     }
 
     #[must_use]
-    pub fn add(self, item: impl Widget<Message, Theme, Renderer> + 'a) -> Self {
-        self.map_builder(|mut section| {
-            section.items.push(item.boxed());
-            section
-        })
+    pub fn add(mut self, item: impl Widget<Message, Theme, Renderer> + 'a) -> Self {
+        self.items.push(item.boxed());
+        self
     }
-}
 
-impl<'a, Message: 'a> IntoWidget for SectionBuilder<'a, Message> {
-    type Message = Message;
-    type Theme = Theme;
-    type Renderer = Renderer;
-    type Widget = Column<Element<'a, Message>>;
-
-    fn into_widget(self) -> Self::Widget {
+    pub fn build(self) -> Column<Element<'a, Message>> {
         let spacing = crate::theme::spacing();
         let content = column(self.items).spacing(spacing.space_s).width(Fill);
         // An untitled section is just its content: the missing title is void.
@@ -110,63 +96,29 @@ pub fn collapsible_section<'a, Message: Clone + 'a>(
 pub fn item<'a, Message: 'a>(
     label: impl Into<String>,
     control: impl Widget<Message, Theme, Renderer> + 'a,
-) -> Item<'a, Message> {
-    AutoWidget::from_builder(ItemBuilder {
-        label: label.into(),
-        control: control.boxed(),
-        axis: ItemAxis::Horizontal,
-    })
+) -> impl Widget<Message, Theme, Renderer> + 'a {
+    let label = text(label.into())
+        .size(14)
+        .style(crate::theme::text::settings_label);
+
+    row![label.width(Fill), control]
+        .align_y(Alignment::Center)
+        .spacing(crate::theme::spacing().space_m)
+        .width(Fill)
 }
 
-#[derive(Clone, Copy, Default)]
-enum ItemAxis {
-    #[default]
-    Horizontal,
-    Vertical,
-}
+/// Places the control below its label instead of beside it.
+pub fn vertical_item<'a, Message: 'a>(
+    label: impl Into<String>,
+    control: impl Widget<Message, Theme, Renderer> + 'a,
+) -> impl Widget<Message, Theme, Renderer> + 'a {
+    let label = text(label.into())
+        .size(14)
+        .style(crate::theme::text::settings_label);
 
-pub type Item<'a, Message> = AutoWidget<ItemBuilder<'a, Message>>;
-
-pub struct ItemBuilder<'a, Message> {
-    label: String,
-    control: Element<'a, Message>,
-    axis: ItemAxis,
-}
-
-impl<'a, Message: 'a> Item<'a, Message> {
-    /// Places the control below its label instead of beside it.
-    #[must_use]
-    pub fn vertical(self) -> Self {
-        self.map_builder(|mut item| {
-            item.axis = ItemAxis::Vertical;
-            item
-        })
-    }
-}
-
-impl<'a, Message: 'a> IntoWidget for ItemBuilder<'a, Message> {
-    type Message = Message;
-    type Theme = Theme;
-    type Renderer = Renderer;
-    type Widget = Element<'a, Message>;
-
-    fn into_widget(self) -> Self::Widget {
-        let label = text(self.label)
-            .size(14)
-            .style(crate::theme::text::settings_label);
-
-        match self.axis {
-            ItemAxis::Horizontal => row![label.width(Fill), self.control]
-                .align_y(Alignment::Center)
-                .spacing(crate::theme::spacing().space_m)
-                .width(Fill)
-                .boxed(),
-            ItemAxis::Vertical => column![label, self.control]
-                .spacing(crate::theme::spacing().space_xs)
-                .width(Length::Fill)
-                .boxed(),
-        }
-    }
+    column![label, control]
+        .spacing(crate::theme::spacing().space_xs)
+        .width(Length::Fill)
 }
 
 /// a builder for a simple togglable settings item row
@@ -258,6 +210,7 @@ impl<'a, Message: 'a> Component<'a, Message> for ToggleItem<'a, Message> {
             switch::switch(self.is_enabled)
                 .on_toggle(ToggleEvent::Changed)
                 .with_size(switch::Size::small())
+                .build()
         ]
         .align_y(Alignment::Center)
         .spacing(crate::theme::spacing().space_m)

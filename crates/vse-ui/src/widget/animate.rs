@@ -46,6 +46,15 @@ impl<Inner, Value> Animated<Inner, Value> {
         }
     }
 
+    pub(crate) fn binding(&self) -> &Binding<Value> {
+        &self.binding
+    }
+
+    pub(crate) fn map_inner(mut self, f: impl FnOnce(Inner) -> Inner) -> Self {
+        self.inner = f(self.inner);
+        self
+    }
+
     #[must_use]
     pub fn with_config(mut self, config: SpringConfig) -> Self {
         self.config = config;

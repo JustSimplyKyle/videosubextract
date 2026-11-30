@@ -3,7 +3,7 @@
 //! The caller owns the [`State`] and feeds resize [`Event`]s back into
 //! [`State::update`].
 
-use crate::{Apply, ApplyConditional, Element};
+use crate::Apply;
 use std::cell::Cell;
 
 use iced::advanced::widget::{Meta, Operation, Tree, tree};
@@ -12,7 +12,6 @@ use iced::widget::{Widget as _, column, container, opaque, space, stack};
 use iced::{Color, Fill, Length, Pixels, Rectangle, Renderer, Size, Vector};
 
 use crate::theme::{COSMIC, WithRadius};
-use crate::widget::{AutoWidget, IntoWidget, swipe_helper};
 use iced::Theme;
 
 /// Height of the grab strip at the top of the sheet; the whole strip is draggable.
@@ -34,19 +33,17 @@ where
     F: Widget<Message, Theme, Renderer> + 'a,
     B: Widget<Message, Theme, Renderer> + 'a,
 {
-    AutoWidget::from_builder(Builder {
+    BottomSheet {
         state,
         foreground,
         background,
         on_event: None,
         minimum_height: MINIMUM_HEIGHT,
         backdrop_height: None,
-    })
+    }
 }
 
-pub type BottomSheet<'a, Message, F, B> = AutoWidget<Builder<'a, Message, F, B>>;
-
-pub struct Builder<'a, Message, F, B> {
+pub struct BottomSheet<'a, Message, F, B> {
     state: &'a State,
     foreground: F,
     background: B,
@@ -65,11 +62,9 @@ where
 {
     /// Makes the sheet draggable; route the [`Event`] to [`State::update`].
     #[must_use]
-    pub fn on_event(self, f: impl Fn(Event) -> Message + 'a) -> Self {
-        self.map_builder(|mut sheet| {
-            sheet.on_event = Some(Box::new(f));
-            sheet
-        })
+    pub fn on_event(mut self, f: impl Fn(Event) -> Message + 'a) -> Self {
+        self.on_event = Some(Box::new(f));
+        self
     }
 
     /// Height in pixels the sheet starts at and can't be dragged below. Unless
@@ -79,22 +74,58 @@ where
     /// Enforced while dragging; after a window resize the sheet keeps its
     /// pixel height until the next drag.
     #[must_use]
-    pub fn minimum_height(self, height: impl Into<Pixels>) -> Self {
-        self.map_builder(|mut sheet| {
-            sheet.minimum_height = height.into().0;
-            sheet
-        })
+    pub fn minimum_height(mut self, height: impl Into<Pixels>) -> Self {
+        self.minimum_height = height.into().0;
+        self
     }
 
     /// Height in pixels the sheet must be dragged above before the backdrop
     /// appears and the background stops taking input. Defaults to
     /// [`Self::minimum_height`].
     #[must_use]
-    pub fn backdrop_height(self, height: impl Into<Pixels>) -> Self {
-        self.map_builder(|mut sheet| {
-            sheet.backdrop_height = Some(height.into().0);
-            sheet
-        })
+    pub fn backdrop_height(mut self, height: impl Into<Pixels>) -> Self {
+        self.backdrop_height = Some(height.into().0);
+        self
+    }
+
+    pub fn build(self) -> impl Widget<Message, Theme, Renderer> + 'a {
+        let minimum_height = self.minimum_height;
+        let backdrop_height = self.backdrop_height.unwrap_or(minimum_height);
+        let sheet_height = self.state.sheet_height(minimum_height);
+        let backdrop = sheet_height > backdrop_height + HEIGHT_EPSILON;
+
+        let sheet = column![handle(), self.foreground]
+            .apply(container)
+            .width(Fill)
+            .height(sheet_height)
+            // libcosmic's context drawer surface: the primary container,
+            // one layer above the background-layer cards beneath.
+            .style(|theme| {
+                let radius = COSMIC.corner_radii.radius_m[0];
+                crate::theme::container::navigation(theme).with_radius(iced::border::top(radius))
+            })
+            // Keep self clicks from reaching the background beneath.
+            .apply(opaque)
+            .boxed();
+
+        let overlay = stack![
+            backdrop.then_some(
+                space()
+                    .width(Fill)
+                    .height(Fill)
+                    .apply(container)
+                    .style(|_| container::background(Color::BLACK.scale_alpha(0.55)))
+                    .apply(opaque)
+            ),
+            column![space().height(Fill), sheet]
+        ];
+
+        let overlay = MeasureArea {
+            content: overlay,
+            state: self.state,
+        };
+
+        stack![self.background, overlay]
     }
 }
 
@@ -137,58 +168,6 @@ pub struct Event {
     height: f32,
     /// Pixels.
     minimum_height: f32,
-}
-
-impl<'a, Message, F, B> IntoWidget for Builder<'a, Message, F, B>
-where
-    Message: 'a,
-    F: Widget<Message, Theme, Renderer> + 'a,
-    B: Widget<Message, Theme, Renderer> + 'a,
-{
-    type Message = Message;
-    type Theme = Theme;
-    type Renderer = Renderer;
-    type Widget = impl Widget<Message, Theme, Renderer> + 'a;
-
-    fn into_widget(self) -> Self::Widget {
-        let minimum_height = self.minimum_height;
-        let backdrop_height = self.backdrop_height.unwrap_or(minimum_height);
-        let sheet_height = self.state.sheet_height(minimum_height);
-        let backdrop = sheet_height > backdrop_height + HEIGHT_EPSILON;
-
-        let sheet = column![handle(), self.foreground]
-            .apply(container)
-            .width(Fill)
-            .height(sheet_height)
-            // libcosmic's context drawer surface: the primary container,
-            // one layer above the background-layer cards beneath.
-            .style(|theme| {
-                let radius = COSMIC.corner_radii.radius_m[0];
-                crate::theme::container::navigation(theme).with_radius(iced::border::top(radius))
-            })
-            // Keep self clicks from reaching the background beneath.
-            .apply(opaque)
-            .boxed();
-
-        let overlay = stack![
-            backdrop.then_some(
-                space()
-                    .width(Fill)
-                    .height(Fill)
-                    .apply(container)
-                    .style(|_| container::background(Color::BLACK.scale_alpha(0.55)))
-                    .apply(opaque)
-            ),
-            column![space().height(Fill), sheet]
-        ];
-
-        let overlay = MeasureArea {
-            content: overlay,
-            state: self.state,
-        };
-
-        stack![self.background, overlay]
-    }
 }
 
 /// Grab pill drawn at the top of the sheet.

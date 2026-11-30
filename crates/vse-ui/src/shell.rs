@@ -4,7 +4,7 @@ use iced::advanced::Widget;
 use iced::widget::{Column, Stack, Widget as _, column, container, row, text};
 use iced::{Alignment, Element, Fill, Length, Renderer, Theme};
 
-use crate::widget::{AutoWidget, IntoWidget, button};
+use crate::widget::button;
 
 pub struct NavigationItem<Message> {
     pub label: String,
@@ -12,9 +12,7 @@ pub struct NavigationItem<Message> {
     pub on_press: Message,
 }
 
-pub type Shell<'a, Message> = AutoWidget<Builder<'a, Message>>;
-
-pub struct Builder<'a, Message> {
+pub struct Shell<'a, Message> {
     navigation: Vec<NavigationItem<Message>>,
     content: Element<'a, Message>,
     controls: Option<(Message, Message)>,
@@ -24,55 +22,40 @@ pub struct Builder<'a, Message> {
 
 impl<'a, Message: Clone + 'a> Shell<'a, Message> {
     pub fn new(content: impl Widget<Message, Theme, Renderer> + 'a) -> Self {
-        AutoWidget::from_builder(Builder {
+        Self {
             navigation: Vec::new(),
             content: content.boxed(),
             controls: None,
             toasts: Vec::new(),
             dialog: None,
-        })
+        }
     }
 
     #[must_use]
-    pub fn navigation(self, items: Vec<NavigationItem<Message>>) -> Self {
-        self.map_builder(|mut shell| {
-            shell.navigation = items;
-            shell
-        })
+    pub fn navigation(mut self, items: Vec<NavigationItem<Message>>) -> Self {
+        self.navigation = items;
+        self
     }
 
     #[must_use]
-    pub fn header_controls(self, toggle_navigation: Message, open_settings: Message) -> Self {
-        self.map_builder(|mut shell| {
-            shell.controls = Some((toggle_navigation, open_settings));
-            shell
-        })
+    pub fn header_controls(mut self, toggle_navigation: Message, open_settings: Message) -> Self {
+        self.controls = Some((toggle_navigation, open_settings));
+        self
     }
 
     #[must_use]
-    pub fn toasts(self, toasts: Vec<(String, Message)>) -> Self {
-        self.map_builder(|mut shell| {
-            shell.toasts = toasts;
-            shell
-        })
+    pub fn toasts(mut self, toasts: Vec<(String, Message)>) -> Self {
+        self.toasts = toasts;
+        self
     }
 
     #[must_use]
-    pub fn dialog(self, dialog: impl Widget<Message, Theme, Renderer> + 'a) -> Self {
-        self.map_builder(|mut shell| {
-            shell.dialog = Some(dialog.boxed());
-            shell
-        })
+    pub fn dialog(mut self, dialog: impl Widget<Message, Theme, Renderer> + 'a) -> Self {
+        self.dialog = Some(dialog.boxed());
+        self
     }
-}
 
-impl<'a, Message: Clone + 'a> IntoWidget for Builder<'a, Message> {
-    type Message = Message;
-    type Theme = Theme;
-    type Renderer = Renderer;
-    type Widget = Stack<Element<'a, Message>>;
-
-    fn into_widget(self) -> Self::Widget {
+    pub fn build(self) -> Stack<Element<'a, Message>> {
         let shell = self;
         let navigation_open = !shell.navigation.is_empty();
         let nav = shell

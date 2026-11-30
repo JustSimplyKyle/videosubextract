@@ -44,16 +44,18 @@ impl Demo {
         )
         .center(Fill);
 
-        Shell::new(page).dialog(widget::dialog(self.open, || {
-            components::dialog(
-                "Animated dialog",
-                column![
-                    text("The dialog keeps this panel mounted until its exit finishes."),
-                    widget::text_input("Type here", &self.value).on_input(Message::Edit),
-                ]
-                .spacing(vse_ui::theme::spacing().space_s),
-                widget::button("Close").on_press(Message::Close),
-            )
-        }))
+        Shell::new(page)
+            .dialog(widget::dialog(self.open, || {
+                components::dialog(
+                    "Animated dialog",
+                    column![
+                        text("The dialog keeps this panel mounted until its exit finishes."),
+                        widget::text_input("Type here", &self.value).on_input(Message::Edit),
+                    ]
+                    .spacing(vse_ui::theme::spacing().space_s),
+                    widget::button("Close").on_press(Message::Close),
+                )
+            }))
+            .build()
     }
 }

@@ -3,9 +3,6 @@
 pub use iced::widget::*;
 pub use iced::widget::{canvas, image, text_editor};
 
-pub mod auto_widget;
-pub use auto_widget::{AutoWidget, IntoWidget};
-
 pub mod switch;
 pub use switch::{Switch, switch};
 

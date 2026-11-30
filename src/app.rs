@@ -268,6 +268,7 @@ impl AppModel {
                     })
                     .apply(AnimatedDropdown::from),
                 ))
+                .build()
                 .boxed(),
         ]))
         .height(Length::Fill)
@@ -552,5 +553,6 @@ impl AppModel {
                     .collect(),
             )
             .dialog(dialog)
+            .build()
     }
 }

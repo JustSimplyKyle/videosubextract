@@ -3,11 +3,11 @@
 use std::marker::PhantomData;
 
 use super::animate::{Animatable, Animated, Binding};
-use super::auto_widget::{AutoWidget, IntoWidget};
 use crate::motion::{Mix, mix_oklab};
-use iced::advanced::{Widget, renderer};
+use iced::advanced::widget::{Meta, Operation, Tree, tree};
+use iced::advanced::{Layout, Shell, Widget, layout, mouse, overlay, renderer};
 pub use iced::widget::button::*;
-use iced::{Background, Element, Length, Padding, Theme};
+use iced::{Background, Element, Event, Length, Padding, Rectangle, Size, Theme, Vector};
 use springs::SpringConfig;
 
 pub fn button<'a, Message, W>(content: W) -> Button<'a, Message, W>
@@ -19,40 +19,9 @@ where
 }
 
 /// Iced's button with COSMIC styling and an animated style.
-pub type Button<'a, Message, W = Element<'a, Message>, Renderer = iced::Renderer> =
-    AutoWidget<Builder<'a, Message, W, Renderer>>;
-
-pub struct Builder<'a, Message, W, Renderer> {
-    inner: iced::widget::Button<'a, Message, W, Theme>,
-    binding: Binding<Style>,
-    config: Option<SpringConfig>,
+pub struct Button<'a, Message, W = Element<'a, Message>, Renderer = iced::Renderer> {
+    animated: Animated<iced::widget::Button<'a, Message, W, Theme>, Style>,
     renderer: PhantomData<fn() -> Renderer>,
-}
-
-impl<'a, Message, W, Renderer> Builder<'a, Message, W, Renderer> {
-    fn into_animated(self) -> Animated<iced::widget::Button<'a, Message, W, Theme>, Style> {
-        let animated = Animated::new(self.inner, self.binding);
-        match self.config {
-            Some(config) => animated.with_config(config),
-            None => animated,
-        }
-    }
-}
-
-impl<'a, Message, W, Renderer> IntoWidget for Builder<'a, Message, W, Renderer>
-where
-    Message: Clone + 'a,
-    W: Widget<Message, Theme, Renderer>,
-    Renderer: renderer::Renderer,
-{
-    type Message = Message;
-    type Theme = Theme;
-    type Renderer = Renderer;
-    type Widget = Animated<iced::widget::Button<'a, Message, W, Theme>, Style>;
-
-    fn into_widget(self) -> Self::Widget {
-        self.into_animated()
-    }
 }
 
 impl<'a, Message, W, Renderer> Button<'a, Message, W, Renderer>
@@ -62,25 +31,21 @@ where
     Renderer: renderer::Renderer,
 {
     pub fn new(content: W) -> Self {
-        AutoWidget::from_builder(Builder {
-            inner: iced::widget::Button::new(content),
-            binding: Binding::default(),
-            config: None,
+        Self {
+            animated: Animated::new(iced::widget::Button::new(content), Binding::default()),
             renderer: PhantomData,
-        })
+        }
         .style(crate::theme::button::standard)
     }
 
     fn map_inner(
-        self,
+        mut self,
         f: impl FnOnce(
             iced::widget::Button<'a, Message, W, Theme>,
         ) -> iced::widget::Button<'a, Message, W, Theme>,
     ) -> Self {
-        self.map_builder(|mut builder| {
-            builder.inner = f(builder.inner);
-            builder
-        })
+        self.animated = self.animated.map_inner(f);
+        self
     }
 
     #[must_use]
@@ -116,26 +81,121 @@ where
         self.map_inner(|inner| inner.on_press_maybe_with(callback))
     }
     #[must_use]
-    pub fn with_config(self, spring: SpringConfig) -> Self {
-        self.map_builder(|mut builder| {
-            builder.config = Some(spring);
-            builder
-        })
+    pub fn with_config(mut self, spring: SpringConfig) -> Self {
+        self.animated = self.animated.with_config(spring);
+        self
     }
     /// Sets the target appearance; the displayed style springs toward it.
     #[must_use]
     pub fn style(self, style: impl Fn(&Theme, Status) -> Style + 'a) -> Self {
-        self.map_builder(|mut builder| {
-            let binding = builder.binding.clone();
-            builder.inner = builder
-                .inner
-                .style(move |theme, status| binding.resolve(style(theme, status)));
-            builder
-        })
+        let binding = self.animated.binding().clone();
+        self.map_inner(|inner| inner.style(move |theme, status| binding.resolve(style(theme, status))))
     }
     #[must_use]
     pub fn class(self, class: impl Into<StyleFn<'a, Theme>>) -> Self {
         self.style(class.into())
+    }
+}
+
+impl<Message, W, Renderer> Meta for Button<'_, Message, W, Renderer>
+where
+    W: Meta,
+{
+    fn is_void(&self) -> bool {
+        self.animated.is_void()
+    }
+}
+
+impl<'a, Message, W, Renderer> Widget<Message, Theme, Renderer>
+    for Button<'a, Message, W, Renderer>
+where
+    Message: Clone + 'a,
+    W: Widget<Message, Theme, Renderer>,
+    Renderer: renderer::Renderer,
+{
+    fn size(&self) -> Size<Length> {
+        self.animated.size()
+    }
+
+    fn tag(&self) -> tree::Tag {
+        self.animated.tag()
+    }
+
+    fn state(&self) -> tree::State {
+        self.animated.state()
+    }
+
+    fn diff(&mut self, tree: &mut Tree) {
+        self.animated.diff(tree);
+    }
+
+    fn layout(&mut self, tree: &mut Tree, renderer: &Renderer, limits: &layout::Limits) {
+        self.animated.layout(tree, renderer, limits);
+    }
+
+    fn draw(
+        &self,
+        tree: &Tree,
+        renderer: &mut Renderer,
+        theme: &Theme,
+        style: &renderer::Style,
+        layout: Layout,
+        cursor: mouse::Cursor,
+        viewport: &Rectangle,
+    ) {
+        self.animated
+            .draw(tree, renderer, theme, style, layout, cursor, viewport);
+    }
+
+    fn operate(
+        &mut self,
+        tree: &mut Tree,
+        layout: Layout,
+        viewport: &Rectangle,
+        renderer: &Renderer,
+        operation: &mut dyn Operation,
+    ) {
+        self.animated
+            .operate(tree, layout, viewport, renderer, operation);
+    }
+
+    fn update(
+        &mut self,
+        tree: &mut Tree,
+        event: &Event,
+        layout: Layout,
+        cursor: mouse::Cursor,
+        renderer: &Renderer,
+        shell: &mut Shell<'_, Message>,
+        viewport: &Rectangle,
+    ) {
+        self.animated
+            .update(tree, event, layout, cursor, renderer, shell, viewport);
+    }
+
+    fn mouse_interaction(
+        &self,
+        tree: &Tree,
+        layout: Layout,
+        cursor: mouse::Cursor,
+        viewport: &Rectangle,
+        renderer: &Renderer,
+    ) -> mouse::Interaction {
+        self.animated
+            .mouse_interaction(tree, layout, cursor, viewport, renderer)
+    }
+
+    fn overlay<'b>(
+        &'b mut self,
+        tree: &'b mut Tree,
+        layout: Layout,
+        renderer: &Renderer,
+        viewport: &Rectangle,
+        translation: Vector,
+        window: Size,
+    ) -> Vec<overlay::Element<'b, Message, Theme, Renderer>> {
+        self.animated
+            .overlay(tree, layout, renderer, viewport, translation, window)
     }
 }
 
@@ -179,7 +239,7 @@ where
     type Widget = iced::widget::Button<'a, Message, W, Theme>;
 
     fn into_animated(self) -> Animated<Self::Widget, Self::Value> {
-        self.into_builder().into_animated()
+        self.animated
     }
 }
 

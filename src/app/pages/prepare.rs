@@ -490,15 +490,13 @@ impl Model {
         let mut sections = vec![
             widget::settings::section()
                 .title(fl!("extract"))
-                .add(
-                    widget::settings::item(
-                        fl!("selected-region-contains"),
-                        widget::segmented_control::horizontal(&self.extraction_targets)
-                            .fill()
-                            .on_activate(Message::SelectExtractionTarget),
-                    )
-                    .vertical(),
-                )
+                .add(widget::settings::vertical_item(
+                    fl!("selected-region-contains"),
+                    widget::segmented_control::horizontal(&self.extraction_targets)
+                        .fill()
+                        .on_activate(Message::SelectExtractionTarget),
+                ))
+                .build()
                 .boxed(),
         ];
         if chapters {
@@ -509,18 +507,15 @@ impl Model {
             );
         }
         sections.extend([
-            text_recognition.map(Message::Settings).boxed(),
+            text_recognition.build().map(Message::Settings).boxed(),
             widget::settings::section()
                 .title(fl!("subtitle-detection"))
-                .add(
-                    widget::settings::item(
-                        fl!("processing-resolution"),
-                        widget::segmented_control::horizontal(&self.processing_resolutions)
-                            .fill()
-                            .on_activate(Message::SelectProcessingResolution),
-                    )
-                    .vertical(),
-                )
+                .add(widget::settings::vertical_item(
+                    fl!("processing-resolution"),
+                    widget::segmented_control::horizontal(&self.processing_resolutions)
+                        .fill()
+                        .on_activate(Message::SelectProcessingResolution),
+                ))
                 .add(widget::settings::item(
                     fl!("implementation"),
                     widget::dropdown(SubtitleDetector::labels(), selected_detector, |index| {
@@ -530,6 +525,7 @@ impl Model {
                     })
                     .apply(AnimatedDropdown::from),
                 ))
+                .build()
                 .boxed(),
         ]);
 
@@ -587,6 +583,7 @@ impl Model {
                     },
                 ),
             ))
+            .build()
     }
 
     fn original_cpp_settings(config: &Config) -> impl Widget<SettingsMessage> + '_ {
@@ -768,6 +765,7 @@ impl Model {
                     },
                 ),
             )
+            .build()
     }
 
     fn video_controls(player: &video_player_widget::Player) -> impl Widget<Message> + '_ {

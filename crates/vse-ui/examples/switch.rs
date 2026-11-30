@@ -95,7 +95,8 @@ impl Demo {
                     text(if self.enabled { "On" } else { "Off" }).width(Fill),
                     switch(self.enabled)
                         .with_config(self.preset.config())
-                        .on_toggle(Message::Changed),
+                        .on_toggle(Message::Changed)
+                        .build(),
                 ]
                 .align_y(iced::Alignment::Center),
                 text("Toggle rapidly to interrupt and reverse the spring.").size(13),
@@ -109,7 +110,8 @@ impl Demo {
                 ]
                 .align_y(iced::Alignment::Center)
                 .spacing(24),
-                row![text("Disabled").width(Fill), switch(true)].align_y(iced::Alignment::Center),
+                row![text("Disabled").width(Fill), switch(true).build()]
+                    .align_y(iced::Alignment::Center),
             ]
             .spacing(16),
         )

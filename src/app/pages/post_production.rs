@@ -705,12 +705,12 @@ impl Model {
             )))
             .add(embed);
         let sections = vec![
-            track_section.boxed(),
-            format_section.boxed(),
-            file_section.boxed(),
-            conversion_section.boxed(),
+            track_section.build().boxed(),
+            format_section.build().boxed(),
+            file_section.build().boxed(),
+            conversion_section.build().boxed(),
             export.boxed(),
-            embed_section.boxed(),
+            embed_section.build().boxed(),
         ];
 
         widget::settings::view_column(sections)

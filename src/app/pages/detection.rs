@@ -63,7 +63,6 @@ use videosubextract::native_video_sub_finder::NativeSearchParams;
 use videosubextract::ocr::OcrModel;
 use videosubextract::video_player::CropRect;
 use vse_ui::widget::Viewport;
-use vse_ui::widget::{AutoWidget, IntoWidget};
 use vse_ui::{self as cosmic, icon_button};
 
 use crate::app::*;
@@ -437,31 +436,30 @@ enum VirtualRowKey {
 }
 
 /// A virtualized list that only builds the rows near the viewport.
-type DetectedTextTable<'a> = AutoWidget<DetectedTextTableBuilder<'a>>;
-
 fn detected_text_table(
     scroll_offset: f32,
     viewport_height: f32,
     results: &DetectedTexts,
     config: DetectedTextTableConfig,
-) -> DetectedTextTable<'_> {
-    AutoWidget::from_builder(DetectedTextTableBuilder {
+) -> impl Widget<Message> + '_ {
+    DetectedTextTable {
         scroll_offset,
         viewport_height,
         results,
         config,
-    })
+    }
+    .view()
 }
 
 #[derive(Clone, Copy)]
-struct DetectedTextTableBuilder<'a> {
+struct DetectedTextTable<'a> {
     scroll_offset: f32,
     viewport_height: f32,
     results: &'a DetectedTexts,
     config: DetectedTextTableConfig,
 }
 
-impl<'a> DetectedTextTableBuilder<'a> {
+impl<'a> DetectedTextTable<'a> {
     fn row_pitch() -> f32 {
         RESULT_ROW_HEIGHT
     }
@@ -664,15 +662,7 @@ impl<'a> DetectedTextTableBuilder<'a> {
             .on_press(Message::MergeWithPrevious(id))
             .style(cosmic::theme::button::icon)
     }
-}
-
-impl<'a> IntoWidget for DetectedTextTableBuilder<'a> {
-    type Message = Message;
-    type Theme = iced::Theme;
-    type Renderer = iced::Renderer;
-    type Widget = impl Widget<Message> + 'a;
-
-    fn into_widget(self) -> Self::Widget {
+    fn view(self) -> impl Widget<Message> + 'a {
         // we need a keyed column here because without it, state such as "is text_editor selected" will be lost in scrolling since iced treats every "first row" as the same.
         widget::adaptive(move |viewport| {
             let visible_range = self.visible_result_range(self.results.len());
@@ -692,22 +682,21 @@ impl<'a> IntoWidget for DetectedTextTableBuilder<'a> {
 }
 
 /// The search page: progress, controls, live results, and the zoomed preview.
-type DetectionView<'a> = AutoWidget<DetectionViewBuilder<'a>>;
-
-fn detection_view(model: &Model, video_duration: Duration) -> DetectionView<'_> {
-    AutoWidget::from_builder(DetectionViewBuilder {
+fn detection_view(model: &Model, video_duration: Duration) -> impl Widget<Message> + '_ {
+    DetectionView {
         model,
         video_duration,
-    })
+    }
+    .view()
 }
 
 #[derive(Clone, Copy)]
-struct DetectionViewBuilder<'a> {
+struct DetectionView<'a> {
     model: &'a Model,
     video_duration: Duration,
 }
 
-impl<'a> DetectionViewBuilder<'a> {
+impl<'a> DetectionView<'a> {
     fn format_eta(duration: Duration) -> String {
         let seconds = duration.as_secs();
 
@@ -848,15 +837,7 @@ impl<'a> DetectionViewBuilder<'a> {
         .center(Length::Fill)
         .style(|_| widget::container::background(iced::Color::from_rgba(0., 0., 0., 0.45)))
     }
-}
-
-impl<'a> IntoWidget for DetectionViewBuilder<'a> {
-    type Message = Message;
-    type Theme = iced::Theme;
-    type Renderer = iced::Renderer;
-    type Widget = impl Widget<Message> + 'a;
-
-    fn into_widget(self) -> Self::Widget {
+    fn view(self) -> impl Widget<Message> + 'a {
         widget::adaptive(move |viewport| {
             let content = widget::column![self.header(), self.controls(viewport), self.results()]
                 .spacing(cosmic::theme::spacing().space_s);
@@ -923,7 +904,7 @@ impl Model {
         .apply(widget::container)
         .height(Length::Fill)
         .apply(widget::scrollable)
-        .on_scroll(DetectionViewBuilder::scrolled)
+        .on_scroll(DetectionView::scrolled)
         .id(scrollable_id);
 
         iced::widget::stack![results, jump_to_end]
@@ -1196,7 +1177,7 @@ impl Model {
         }
     }
 
-    fn view(&self, video_duration: Duration) -> DetectionView<'_> {
+    fn view(&self, video_duration: Duration) -> impl Widget<Message> + '_ {
         detection_view(self, video_duration)
     }
 

@@ -5,7 +5,6 @@
 //! Run the demo with `cargo run -p vse-ui --example switch`.
 //! This example handles pointer and touch input; keyboard focus is not implemented.
 
-use super::auto_widget::{AutoWidget, IntoWidget};
 use crate::motion::{Motion, Motions, mix_oklab, presets};
 use crate::widget::Animated;
 use iced::advanced::{Widget, renderer};
@@ -52,20 +51,17 @@ impl Size {
 pub fn switch<'a, Message: 'static, Renderer: renderer::Renderer + 'static>(
     is_enabled: bool,
 ) -> Switch<'a, Message, Renderer> {
-    AutoWidget::from_builder(Builder {
+    Switch {
         is_enabled,
         on_toggle: None,
         spring_config: crate::motion::presets::gentle(),
         size: Default::default(),
         renderer: PhantomData,
-    })
+    }
 }
 
 /// An interruptible switch whose track color interpolates in Oklab.
-pub type Switch<'a, Message, Renderer = iced::Renderer> =
-    AutoWidget<Builder<'a, Message, Renderer>>;
-
-pub struct Builder<'a, Message, Renderer> {
+pub struct Switch<'a, Message, Renderer = iced::Renderer> {
     is_enabled: bool,
     on_toggle: Option<crate::components::MessageEmitter<'a, bool, Message>>,
     spring_config: springs::SpringConfig,
@@ -76,41 +72,26 @@ pub struct Builder<'a, Message, Renderer> {
 impl<'a, Message: 'static, Renderer: renderer::Renderer + 'static> Switch<'a, Message, Renderer> {
     /// Emits the new logical value immediately when clicked or touched.
     #[must_use]
-    pub fn on_toggle(self, callback: impl Fn(bool) -> Message + 'a) -> Self {
-        self.map_builder(|mut switch| {
-            switch.on_toggle = Some(Rc::new(callback));
-            switch
-        })
+    pub fn on_toggle(mut self, callback: impl Fn(bool) -> Message + 'a) -> Self {
+        self.on_toggle = Some(Rc::new(callback));
+        self
     }
     /// Choose the thumb's spring preset; bouncy presets overshoot into the
     /// track's padding. The track color always uses a critically damped
     /// spring. Changes apply on the next frame, keeping the thumb's motion.
     #[must_use]
-    pub fn with_config(self, config: springs::SpringConfig) -> Self {
-        self.map_builder(|mut switch| {
-            switch.spring_config = config;
-            switch
-        })
+    pub fn with_config(mut self, config: springs::SpringConfig) -> Self {
+        self.spring_config = config;
+        self
     }
     #[must_use]
-    pub fn with_size(self, size: Size) -> Self {
-        self.map_builder(|mut switch| {
-            switch.size = size;
-            switch
-        })
+    pub fn with_size(mut self, size: Size) -> Self {
+        self.size = size;
+        self
     }
-}
 
-impl<'a, Message: 'static, Renderer: renderer::Renderer + 'static> IntoWidget
-    for Builder<'a, Message, Renderer>
-{
-    type Message = Message;
-    type Theme = Theme;
-    type Renderer = Renderer;
-    type Widget = impl Widget<Message, Theme, Renderer> + 'a;
-
-    fn into_widget(self) -> Self::Widget {
-        let Builder {
+    pub fn build(self) -> impl Widget<Message, Theme, Renderer> + 'a {
+        let Self {
             is_enabled,
             on_toggle,
             spring_config,
@@ -311,7 +292,7 @@ mod tests {
     #[test]
     fn mounts_settled_animates_changes_and_redraws_stop() {
         let now = Instant::now();
-        let mut control: Control = switch(true).on_toggle(|value| value).boxed();
+        let mut control: Control = switch(true).on_toggle(|value| value).build().boxed();
         let mut tree = Tree::new(&control);
         reconcile(&mut control, &mut tree);
         draw(&control, &tree);
@@ -319,7 +300,7 @@ mod tests {
         let (redraw, _) = send(&mut control, &mut tree, frame(now));
         assert!(matches!(redraw, window::RedrawRequest::Wait));
 
-        control = switch(false).on_toggle(|value| value).boxed();
+        control = switch(false).on_toggle(|value| value).build().boxed();
         reconcile(&mut control, &mut tree);
         let (redraw, _) = send(
             &mut control,
@@ -337,8 +318,8 @@ mod tests {
     #[test]
     fn presses_emit_the_toggled_value_only_when_interactive() {
         for (control, expected) in [
-            (switch(false).on_toggle(|value| value), vec![true]),
-            (switch(false), vec![]),
+            (switch(false).on_toggle(|value| value).build().boxed(), vec![true]),
+            (switch(false).build().boxed(), vec![]),
         ] {
             let mut sim: iced_test::Simulator<'_, bool> = iced_test::Simulator::new(control);
             sim.point_at(Point::new(10.0, 10.0));
