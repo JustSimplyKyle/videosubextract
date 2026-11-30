@@ -395,6 +395,7 @@ pub enum Message {
     SearchDone,
     SearchError(String),
     GoToPostProduction,
+    GoToPrepare(ExtractionTarget),
     SubtitleContentEdit {
         id: DetectedTextId,
         action: text_editor::Action,
@@ -408,6 +409,7 @@ pub enum Message {
 
 pub enum Event {
     GoToPostProduction,
+    GoToPrepare(ExtractionTarget),
     /// Ask the application to synchronize the export preview from `results()`.
     /// The source mutation is already committed; this event carries its scope.
     SyncWithPostProduction(ResultsChanged),
@@ -772,16 +774,21 @@ impl<'a> DetectionViewBuilder<'a> {
     }
 
     fn controls(self, viewport: Viewport) -> impl Widget<Message> + 'a {
-        let to_post_prod = widget::button(widget::text(fl!("post-production")))
-            .style(cosmic::theme::button::suggested)
-            .on_press_maybe(
-                (self.model.state.is_finished()).then_some(Message::GoToPostProduction),
-            );
+        let button = match self.model.state {
+            State::Empty => Some((fl!("page-prepare"), Message::GoToPrepare(self.model.target))),
+            State::SearchActive => Some((fl!("post-production"), Message::GoToPostProduction)),
+            State::Finished => None,
+        }
+        .map(|(text, msg)| {
+            widget::button(widget::text(text))
+                .style(cosmic::theme::button::suggested)
+                .on_press(msg)
+        });
         let undo_edit = icon_button!("edit-undo-symbolic")
             .style(cosmic::theme::button::icon)
             .on_press_maybe((!self.model.edit_history.is_empty()).then_some(Message::UndoEdit));
 
-        widget::row![self.status(viewport), undo_edit, to_post_prod]
+        widget::row![self.status(viewport), undo_edit, button]
             .spacing(cosmic::theme::spacing().space_s)
             .align_y(Alignment::Center)
     }
@@ -992,6 +999,7 @@ impl Model {
                 Event::Error(eyre::eyre!("subtitle search failed: {e}"))
             }
             Message::GoToPostProduction => Event::GoToPostProduction,
+            Message::GoToPrepare(x) => Event::GoToPrepare(x),
             Message::Scrolled {
                 at_end,
                 offset,

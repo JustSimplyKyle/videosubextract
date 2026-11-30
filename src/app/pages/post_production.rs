@@ -458,10 +458,10 @@ impl Model {
                         Event::Run(task.map(move |message| Message::Preview(target, message)))
                     }
                     detection::Event::Error(error) => Event::Error(error),
-                    detection::Event::GoToPostProduction | detection::Event::None => {
-                        Event::Run(Task::none())
-                    }
-                    detection::Event::SyncWithPostProduction(_) => Event::Run(Task::none()),
+                    detection::Event::GoToPostProduction
+                    | detection::Event::None
+                    | detection::Event::GoToPrepare(_)
+                    | detection::Event::SyncWithPostProduction(_) => Event::Run(Task::none()),
                 }
             }
             Message::Request => {

@@ -401,6 +401,18 @@ pub mod segmented_button {
         }
     }
 
+    impl<T: PartialEq> SingleSelectModel<T> {
+        pub fn activate_value(&mut self, value: &T) {
+            let active = self
+                .entries()
+                .iter()
+                .find_map(|(id, entry)| (entry.data() == value).then_some(*id));
+            if let Some(active) = active {
+                self.activate(active);
+            }
+        }
+    }
+
     impl<T> SingleSelectModel<T> {
         pub fn activate(&mut self, id: Entity) {
             if self.entries.contains_key(&id) {

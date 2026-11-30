@@ -26,8 +26,8 @@ pub struct Model {
     pub screenshot_selection_scaled: Option<iced::Rectangle>,
     pub canvas_dimensions: iced::Rectangle,
     pub canvas_generation: u32,
+    pub extraction_targets: SingleSelectModel<ExtractionTarget>,
     processing_resolutions: SingleSelectModel<ProcessingResolution>,
-    extraction_targets: SingleSelectModel<ExtractionTarget>,
     original_cpp_expanded: bool,
     compact_settings: bool,
 }
@@ -163,18 +163,8 @@ fn segmented_model<T: Copy + PartialEq + 'static, const N: usize>(
         }))
         .with_first_as_active()
         .build();
-    activate_value(&mut model, &active);
+    model.activate_value(&active);
     model
-}
-
-fn activate_value<T: PartialEq + 'static>(model: &mut SingleSelectModel<T>, value: &T) {
-    let active = model
-        .entries()
-        .iter()
-        .find_map(|(id, entry)| (entry.data() == value).then_some(*id));
-    if let Some(active) = active {
-        model.activate(active);
-    }
 }
 
 impl Model {
@@ -304,11 +294,11 @@ impl Model {
                     }
                     SettingsMessage::SetProcessingResolution(value) => {
                         config.processing_resolution = *value;
-                        activate_value(&mut self.processing_resolutions, value);
+                        self.processing_resolutions.activate_value(value);
                     }
                     SettingsMessage::SetExtractionTarget(value) => {
                         config.extraction_target = *value;
-                        activate_value(&mut self.extraction_targets, value);
+                        self.extraction_targets.activate_value(value);
                     }
                     SettingsMessage::SetChapterParams(value) => {
                         config.chapter_params = *value;

@@ -235,6 +235,12 @@ impl AppModel {
                 self.active_page = Page::PostProduction;
                 Task::none()
             }
+            detection::Event::GoToPrepare(target) => {
+                self.active_page = Page::Prepare;
+                self.prepare.extraction_targets.activate_value(&target);
+                self.config.extraction_target = target;
+                Task::none()
+            }
             detection::Event::SyncWithPostProduction(changed) => {
                 self.sync_post_production(target, changed);
                 Task::none()
