@@ -8,7 +8,7 @@ use crate::native_video_sub_finder::{
 };
 use crate::ocr::{OcrModel, OcrProvider};
 use crate::subfinder::{Params as RustSearchParams, SubtitleSearch};
-use crate::video_player::{CropRect, VideoFrame, create_video_player, mat_to_rgba};
+use crate::video_player::{CropRect, VideoDecoder, VideoFrame, mat_to_rgba};
 use eyre::Context;
 use futures::{Stream, StreamExt};
 use image::{DynamicImage, RgbaImage};
@@ -129,138 +129,129 @@ pub enum Event {
 }
 
 pub fn stream(request: Request) -> impl Stream<Item = Event> + Send {
-    let (event_tx, event_rx) = async_channel::bounded(OCR_PARALLELISM);
-    smol::spawn(run(request, event_tx)).detach();
+    let (progress_tx, progress_rx) = async_channel::bounded::<Event>(OCR_PARALLELISM);
+    let (subtitle_tx, subtitle_rx) = async_channel::bounded::<NativeSubtitleEvent>(OCR_PARALLELISM);
 
-    futures::stream::unfold(event_rx, |receiver| async move {
-        receiver.recv().await.ok().map(|event| (event, receiver))
+    let ocr = request.ocr.clone();
+    let post_ocr_processing = request.post_ocr_processing;
+    let merge_gap = request.merge_gap;
+
+    let detector_task = smol::unblock(move || run_detector(request, progress_tx, subtitle_tx));
+
+    let subtitle_events = subtitle_rx
+        .map(move |event| {
+            let ocr = ocr.clone();
+            smol::unblock(move || recognize_subtitle(event, &ocr))
+        })
+        .buffered(OCR_PARALLELISM)
+        .scan(None, move |previous, result| {
+            let event = match result {
+                Ok((mut subtitle, preview)) if !subtitle.text.trim().is_empty() => {
+                    let replace_previous = previous.as_ref().is_some_and(|previous| {
+                        should_replace_previous(previous, &subtitle, post_ocr_processing, merge_gap)
+                    });
+                    if replace_previous && let Some(previous) = previous.as_ref() {
+                        subtitle.start_timestamp = previous.start_timestamp;
+                    }
+                    *previous = Some(subtitle.clone());
+                    Some(Event::SubtitleFound {
+                        subtitle,
+                        preview,
+                        replace_previous,
+                    })
+                }
+                Ok(_) => None,
+                Err(error) => Some(Event::Error(error)),
+            };
+            futures::future::ready(Some(event))
+        })
+        .filter_map(futures::future::ready);
+
+    let completion = futures::stream::once(async move {
+        match detector_task.await {
+            Ok(()) => Event::Finished,
+            Err(error) => Event::Error(error.wrap_err("subtitle detector stopped unexpectedly")),
+        }
+    });
+
+    let progress_closer = progress_rx.clone();
+    let results = subtitle_events.chain(completion).boxed();
+
+    futures::stream::select(progress_rx, results).scan(false, move |finished, event| {
+        if *finished {
+            return futures::future::ready(None);
+        }
+        if matches!(event, Event::Finished | Event::Error(_)) {
+            *finished = true;
+            progress_closer.close();
+        }
+        futures::future::ready(Some(event))
     })
 }
 
-async fn run(request: Request, event_tx: async_channel::Sender<Event>) {
-    let (subtitle_tx, subtitle_rx) = async_channel::bounded::<NativeSubtitleEvent>(OCR_PARALLELISM);
-    let blocking_event_tx = event_tx.clone();
-    let task = smol::unblock(move || {
-        let input = ffmpeg_the_third::format::input(&request.input)
-            .wrap_err("opening the video with FFmpeg")?;
-        let (_controller, iter) = create_video_player::<false>(
-            input,
-            request.crop,
-            request.processing_resolution,
-            request.sample_interval,
-        )
-        .wrap_err("initializing the video decoder")?;
+fn run_detector(
+    request: Request,
+    progress_tx: async_channel::Sender<Event>,
+    subtitle_tx: async_channel::Sender<NativeSubtitleEvent>,
+) -> eyre::Result<()> {
+    let input = ffmpeg_the_third::format::input(&request.input)
+        .wrap_err("opening the video with FFmpeg")?;
+    let iter = VideoDecoder::new(
+        input,
+        request.crop,
+        request.processing_resolution,
+        request.sample_interval,
+    )
+    .wrap_err("initializing the video decoder")?;
 
-        let frame_iter = ProgressIter {
-            inner: iter.filter_map(Result::ok),
-            event_tx: blocking_event_tx,
-            count: 0,
-            interval: request.progress_interval.max(1),
-            include_preview: request.include_progress_preview,
-        };
+    let frame_iter = ProgressIter {
+        inner: iter.filter_map(Result::ok),
+        progress_tx,
+        count: 0,
+        interval: request.progress_interval.max(1),
+        include_preview: request.include_progress_preview,
+    };
 
-        match request.detector {
-            SubtitleDetector::OriginalCpp => {
-                find_subtitles_with(frame_iter, &request.native_search_params, |event| {
-                    subtitle_tx
-                        .send_blocking(event)
-                        .map_err(|_| eyre::eyre!("subtitle OCR receiver closed"))
-                })
-            }
-            SubtitleDetector::RustRewrite => {
-                for event in SubtitleSearch::new(frame_iter, RustSearchParams::default()) {
-                    let event = NativeSubtitleEvent {
-                        start_timestamp: event.start_timestamp,
-                        end_timestamp: event.end_timestamp,
-                        ocr_image: event.sample_bgr,
-                    };
-                    subtitle_tx
-                        .send_blocking(event)
-                        .map_err(|_| eyre::eyre!("subtitle OCR receiver closed"))?;
-                }
-                Ok(())
-            }
-        }
-    });
-
-    let ocr = request.ocr;
-    let jobs = futures::stream::unfold(subtitle_rx, |receiver| async move {
-        receiver.recv().await.ok().map(|event| (event, receiver))
-    })
-    .map(move |event| {
-        let ocr = ocr.clone();
-        smol::unblock(move || {
-            let preview = mat_to_rgba(&event.ocr_image)?;
-            let image = DynamicImage::ImageRgba8(preview);
-            let text = ocr
-                .read()
-                .recognize_text(&image)
-                .wrap_err("recognizing subtitle text")?;
-            let preview = image.into_rgba8();
-
-            eyre::Ok((
-                Subtitle::new(event.start_timestamp, event.end_timestamp, text),
-                preview,
-            ))
-        })
-    });
-
-    let mut jobs = Box::pin(jobs.buffered(OCR_PARALLELISM));
-    let mut previous: Option<Subtitle> = None;
-
-    while let Some(result) = jobs.next().await {
-        let (mut subtitle, preview) = match result {
-            Ok(result) => result,
-            Err(error) => {
-                event_tx.send(Event::Error(error)).await.ok();
-                return;
-            }
-        };
-
-        if subtitle.text.trim().is_empty() {
-            continue;
-        }
-
-        let replace_previous = previous.as_ref().is_some_and(|previous| {
-            should_replace_previous(
-                previous,
-                &subtitle,
-                request.post_ocr_processing,
-                request.merge_gap,
-            )
-        });
-
-        if replace_previous && let Some(previous) = &previous {
-            subtitle.start_timestamp = previous.start_timestamp;
-        }
-        previous = Some(subtitle.clone());
-
-        if event_tx
-            .send(Event::SubtitleFound {
-                subtitle,
-                preview,
-                replace_previous,
+    match request.detector {
+        SubtitleDetector::OriginalCpp => {
+            find_subtitles_with(frame_iter, &request.native_search_params, |event| {
+                subtitle_tx
+                    .send_blocking(event)
+                    .map_err(|_| eyre::eyre!("subtitle OCR receiver closed"))
             })
-            .await
-            .is_err()
-        {
-            return;
+        }
+        SubtitleDetector::RustRewrite => {
+            for event in SubtitleSearch::new(frame_iter, RustSearchParams::default()) {
+                let event = NativeSubtitleEvent {
+                    start_timestamp: event.start_timestamp,
+                    end_timestamp: event.end_timestamp,
+                    ocr_image: event.sample_bgr,
+                };
+                subtitle_tx
+                    .send_blocking(event)
+                    .map_err(|_| eyre::eyre!("subtitle OCR receiver closed"))?;
+            }
+            Ok(())
         }
     }
+}
 
-    match task.await {
-        Ok(()) => {
-            event_tx.send(Event::Finished).await.ok();
-        }
-        Err(e) => {
-            event_tx
-                .send(Event::Error(
-                    e.wrap_err("subtitle detector stopped unexpectedly"),
-                ))
-                .await
-                .ok();
-        }
-    }
+fn recognize_subtitle(
+    event: NativeSubtitleEvent,
+    ocr: &OcrHandle,
+) -> eyre::Result<(Subtitle, RgbaImage)> {
+    let preview = mat_to_rgba(&event.ocr_image)?;
+    let image = DynamicImage::ImageRgba8(preview);
+    let text = ocr
+        .read()
+        .recognize_text(&image)
+        .wrap_err("recognizing subtitle text")?;
+    let preview = image.into_rgba8();
+
+    Ok((
+        Subtitle::new(event.start_timestamp, event.end_timestamp, text),
+        preview,
+    ))
 }
 
 fn should_replace_previous(
@@ -279,7 +270,7 @@ fn should_replace_previous(
 
 struct ProgressIter<I> {
     inner: I,
-    event_tx: async_channel::Sender<Event>,
+    progress_tx: async_channel::Sender<Event>,
     count: usize,
     interval: usize,
     include_preview: bool,
@@ -297,12 +288,16 @@ impl<I: Iterator<Item = VideoFrame>> Iterator for ProgressIter<I> {
                 .include_preview
                 .then(|| mat_to_rgba(&frame.mat).ok())
                 .flatten();
-            self.event_tx
+            if self
+                .progress_tx
                 .send_blocking(Event::Progress {
                     timestamp: frame.timestamp,
                     preview,
                 })
-                .ok();
+                .is_err()
+            {
+                return None;
+            }
         }
 
         Some(frame)

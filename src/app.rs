@@ -14,7 +14,6 @@ pub(crate) use iced::{Alignment, Length, Subscription, Task, Widget};
 use std::sync::LazyLock;
 use std::{sync::Arc, time::Duration};
 use videosubextract::config::{Config, Language};
-pub(crate) use videosubextract::video_player::{self, VideoPlayerController, create_video_player};
 use videosubextract::{fl, i18n};
 pub(crate) use vse_ui::widget;
 use vse_ui::widget::AnimatedDropdown;

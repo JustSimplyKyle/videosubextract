@@ -185,9 +185,9 @@ impl Model {
 
     /// Zero until a video is loaded.
     pub fn video_duration(&self) -> Duration {
-        self.video_player.as_ref().map_or(Duration::ZERO, |player| {
-            player.controller().info().video_time
-        })
+        self.video_player
+            .as_ref()
+            .map_or(Duration::ZERO, video_player_widget::Player::video_duration)
     }
 
     fn update(&mut self, message: Message, config: &mut Config) -> Outcome<Message, Event> {

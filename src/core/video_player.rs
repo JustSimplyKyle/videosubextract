@@ -15,42 +15,16 @@ use opencv::{
     prelude::*,
 };
 
-use std::{
-    collections::VecDeque,
-    sync::{Arc, Mutex},
-    time::Duration,
-};
+use std::{collections::VecDeque, time::Duration};
 
-pub(crate) struct PlayerState {
-    pub input: ffmpeg::format::context::Input,
-    pub decoder: codec::decoder::Video,
-    pub filter_graph: Option<GraphWithInfo>,
-    pub frame_buffer: VecDeque<eyre::Result<VideoFrame>>,
-    pub timestamp: Option<Duration>,
-    pub seek_generation: usize,
-}
-
-pub(crate) struct InnerPlayer {
-    pub(crate) state: Mutex<PlayerState>,
-    pub(crate) stream_index: usize,
-    pub info: DecoderInfo,
-}
-
-#[derive(Clone)]
-pub struct VideoPlayerController {
-    pub(crate) inner: Arc<InnerPlayer>,
-}
-
-impl std::hash::Hash for VideoPlayerController {
-    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
-        (Arc::as_ptr(&self.inner) as usize).hash(state);
-    }
-}
-
-#[derive(Clone)]
-pub struct VideoPlayerIterator<const STOP_ON_SEEK: bool> {
-    pub(crate) inner: Arc<InnerPlayer>,
-    pub(crate) current_generation: usize,
+pub struct VideoDecoder {
+    input: ffmpeg::format::context::Input,
+    decoder: codec::decoder::Video,
+    filter_graph: GraphWithInfo,
+    frame_buffer: VecDeque<eyre::Result<VideoFrame>>,
+    stream_index: usize,
+    info: DecoderInfo,
+    eof: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -61,141 +35,86 @@ pub struct CropRect {
     pub height: f32,
 }
 
-/// `sample_interval` drops frames closer than that to the last one kept, so
-/// everything after the decoder only sees about one frame per interval.
-pub fn create_video_player<const STOP_ON_SEEK: bool>(
-    input: ffmpeg::format::context::Input,
-    crop_rectangle: impl Into<Option<CropRect>>,
-    processing_resolution: ProcessingResolution,
-    sample_interval: Option<Duration>,
-) -> eyre::Result<(VideoPlayerController, VideoPlayerIterator<STOP_ON_SEEK>)> {
-    let crop_rectangle = crop_rectangle.into();
-    let vstream = input
-        .streams()
-        .best(media::Type::Video)
-        .context("Video stream not found")?;
+impl VideoDecoder {
+    /// `sample_interval` drops frames closer than that to the last one kept, so
+    /// everything after the decoder only sees about one frame per interval.
+    pub fn new(
+        input: ffmpeg::format::context::Input,
+        crop_rectangle: impl Into<Option<CropRect>>,
+        processing_resolution: ProcessingResolution,
+        sample_interval: Option<Duration>,
+    ) -> eyre::Result<Self> {
+        let crop_rectangle = crop_rectangle.into();
+        let vstream = input
+            .streams()
+            .best(media::Type::Video)
+            .context("Video stream not found")?;
 
-    let stream_index = vstream.index();
-    let avg_frame_rate = f64::from(vstream.avg_frame_rate());
+        let stream_index = vstream.index();
+        let avg_frame_rate = f64::from(vstream.avg_frame_rate());
 
-    let video_time = {
-        let duration = vstream.duration().max(input.duration());
-        let duration_sec = duration as f64 / AV_TIME_BASE as f64;
-        Duration::from_secs_f64(duration_sec)
-    };
+        let video_time = {
+            let duration = vstream.duration().max(input.duration());
+            let duration_sec = duration as f64 / AV_TIME_BASE as f64;
+            Duration::from_secs_f64(duration_sec)
+        };
 
-    let mut vcodec = codec::context::Context::from_parameters(vstream.parameters())?;
-    if let Ok(parallelism) = std::thread::available_parallelism() {
-        vcodec.set_threading(threading::Config {
-            kind: threading::Type::Frame,
-            count: parallelism.get().max(16),
-        });
-    }
+        let mut vcodec = codec::context::Context::from_parameters(vstream.parameters())?;
+        if let Ok(parallelism) = std::thread::available_parallelism() {
+            vcodec.set_threading(threading::Config {
+                kind: threading::Type::Frame,
+                count: parallelism.get().max(16),
+            });
+        }
 
-    let mut decoder = vcodec.decoder().video()?;
-    if sample_interval.is_some() {
-        // B-frames are never references for the I/P frames, and those alone are
-        // still far denser than any useful sample rate. Skipping them saves most
-        // of the decoding work.
-        decoder.skip_frame(codec::discard::Discard::Bidirectional);
-    }
+        let mut decoder = vcodec.decoder().video()?;
+        if sample_interval.is_some() {
+            // B-frames are never references for the I/P frames, and those alone are
+            // still far denser than any useful sample rate. Skipping them saves most
+            // of the decoding work.
+            decoder.skip_frame(codec::discard::Discard::Bidirectional);
+        }
 
-    let time_base = vstream.time_base();
+        let time_base = vstream.time_base();
 
-    let info = DecoderInfo {
-        format: decoder.format(),
-        width: decoder.width(),
-        height: decoder.height(),
-        frame_rate: avg_frame_rate,
-        video_time,
-        time_base,
-    };
+        let info = DecoderInfo {
+            format: decoder.format(),
+            width: decoder.width(),
+            height: decoder.height(),
+            frame_rate: avg_frame_rate,
+            video_time,
+            time_base,
+        };
 
-    let filter_graph = Some(build_filter_graph(
-        info,
-        crop_rectangle,
-        processing_resolution,
-        sample_interval,
-    )?);
+        let filter_graph = build_filter_graph(
+            info,
+            crop_rectangle,
+            processing_resolution,
+            sample_interval,
+        )?;
 
-    let inner = Arc::new(InnerPlayer {
-        state: Mutex::new(PlayerState {
+        Ok(Self {
             input,
             decoder,
             filter_graph,
-            frame_buffer: Default::default(),
-            seek_generation: 0,
-            timestamp: None,
-        }),
-        stream_index,
-        info,
-    });
-
-    Ok((
-        VideoPlayerController {
-            inner: inner.clone(),
-        },
-        VideoPlayerIterator {
-            inner,
-            current_generation: 0,
-        },
-    ))
-}
-
-#[derive(Copy, Clone, Debug)]
-enum Direction {
-    Forward,
-    Backward,
-    Absolute,
-}
-
-impl VideoPlayerController {
-    pub fn info(&self) -> &DecoderInfo {
-        &self.inner.info
+            frame_buffer: VecDeque::new(),
+            stream_index,
+            info,
+            eof: false,
+        })
     }
 
-    /// A new frame iterator sharing this controller's decoder.
-    pub fn frames<const STOP_ON_SEEK: bool>(&self) -> VideoPlayerIterator<STOP_ON_SEEK> {
-        VideoPlayerIterator {
-            inner: self.inner.clone(),
-            current_generation: 0,
-        }
+    pub const fn info(&self) -> DecoderInfo {
+        self.info
     }
 
-    fn seek(&self, delta: Duration, direction: Direction) -> eyre::Result<()> {
-        let mut state = self
-            .inner
-            .state
-            .lock()
-            .map_err(|_| eyre::eyre!("lock poisoned"))?;
-
-        let current_secs = state.timestamp.map(|x| x.as_secs_f64()).unwrap_or_default();
-
-        let target_secs = match direction {
-            Direction::Forward => current_secs + delta.as_secs_f64(),
-            Direction::Backward => (current_secs - delta.as_secs_f64()).max(0.),
-            Direction::Absolute => delta.as_secs_f64(),
-        };
-
-        let target_us = (target_secs * f64::from(AV_TIME_BASE)) as i64;
-
-        state.input.seek(target_us, i64::MIN..=target_us)?;
-        state.decoder.flush();
-        state.frame_buffer.clear();
-
-        state.seek_generation += 1;
-
-        drop(state);
+    pub fn seek_absolute(&mut self, timestamp: Duration) -> eyre::Result<()> {
+        let target_us = (timestamp.as_secs_f64() * f64::from(AV_TIME_BASE)) as i64;
+        self.input.seek(target_us, i64::MIN..=target_us)?;
+        self.decoder.flush();
+        self.frame_buffer.clear();
+        self.eof = false;
         Ok(())
-    }
-    pub fn seek_forward(&self, delta: Duration) -> eyre::Result<()> {
-        self.seek(delta, Direction::Forward)
-    }
-    pub fn seek_backward(&self, delta: Duration) -> eyre::Result<()> {
-        self.seek(delta, Direction::Backward)
-    }
-    pub fn seek_absolute(&self, timestamp: Duration) -> eyre::Result<()> {
-        self.seek(timestamp, Direction::Absolute)
     }
 }
 
@@ -249,72 +168,79 @@ pub fn mat_to_rgba(mat: &opencv::core::Mat) -> eyre::Result<image::RgbaImage> {
         .ok_or_else(|| eyre::eyre!("failed to construct RGBA image"))
 }
 
-impl<const STOP_ON_SEEK: bool> Iterator for VideoPlayerIterator<STOP_ON_SEEK> {
+impl Iterator for VideoDecoder {
     type Item = eyre::Result<VideoFrame>;
 
     fn next(&mut self) -> Option<Self::Item> {
-        let mut state = self.inner.state.lock().expect("state lock poisoned");
-
-        // If a seek happened via the controller, this iterator's generation
-        // is out of date. Return None immediately to close out if `StopOnSeek` is set to true
-        if STOP_ON_SEEK && state.seek_generation != self.current_generation {
+        if self.eof {
             return None;
         }
 
         // 1. If we have frames from a previous packet, yield one immediately!
-        if let Some(mat) = state.frame_buffer.pop_front() {
-            state.timestamp = mat.as_ref().ok().map(|x| x.timestamp);
-            return Some(mat);
+        if let Some(frame) = self.frame_buffer.pop_front() {
+            return Some(frame);
         }
 
-        let info = self.inner.info;
-
         // 2. Pull packets until we generate at least one frame
-        while let Some(Ok((stream, packet))) = state.input.packets().next() {
+        while let Some(Ok((stream, packet))) = self.input.packets().next() {
             // Ignore audio/subtitle packets
-            if stream.index() != self.inner.stream_index {
+            if stream.index() != self.stream_index {
                 continue;
             }
 
             // Send to decoder
-            if state.decoder.send_packet(&packet).is_err() {
+            if self.decoder.send_packet(&packet).is_err() {
                 continue;
             }
 
             // Receive all available frames for this packet
             let mut decoded_video = Video::empty();
-            while state.decoder.receive_frame(&mut decoded_video).is_ok() {
-                frame_to_mats(&mut state, &info, &decoded_video);
+            while self.decoder.receive_frame(&mut decoded_video).is_ok() {
+                frame_to_mats(
+                    &mut self.filter_graph,
+                    &mut self.frame_buffer,
+                    &self.info,
+                    &decoded_video,
+                );
             }
 
             // If this packet generated frames, yield the first one,
             // the rest stay in the buffer for the next calls!
-            if let Some(mat) = state.frame_buffer.pop_front() {
-                state.timestamp = mat.as_ref().ok().map(|x| x.timestamp);
-                return Some(mat);
+            if let Some(frame) = self.frame_buffer.pop_front() {
+                return Some(frame);
             }
         }
 
         // 3. EOF: Flush the decoder when packets run out
-        state.decoder.send_eof().ok();
+        self.decoder.send_eof().ok();
         let mut decoded_video = Video::empty();
-        while state.decoder.receive_frame(&mut decoded_video).is_ok() {
-            frame_to_mats(&mut state, &info, &decoded_video);
+        while self.decoder.receive_frame(&mut decoded_video).is_ok() {
+            frame_to_mats(
+                &mut self.filter_graph,
+                &mut self.frame_buffer,
+                &self.info,
+                &decoded_video,
+            );
         }
 
-        state.frame_buffer.pop_front()
+        let frame = self.frame_buffer.pop_front();
+        if frame.is_none() {
+            self.eof = true;
+        }
+        frame
     }
 }
 
-pub(crate) fn frame_to_mats(
-    state: &mut std::sync::MutexGuard<'_, PlayerState>,
+fn frame_to_mats(
+    filter_graph: &mut GraphWithInfo,
+    frame_buffer: &mut VecDeque<eyre::Result<VideoFrame>>,
     info: &DecoderInfo,
     decoded_video: &Video,
 ) {
-    let frames = match state.filter_graph.as_mut().unwrap().apply(decoded_video) {
+    let frames = match filter_graph.apply(decoded_video) {
         Ok(frames) => frames,
         Err(e) => {
-            state.frame_buffer.push_back(Err(e));
+            frame_buffer.push_back(Err(e));
             return;
         }
     };
@@ -326,7 +252,7 @@ pub(crate) fn frame_to_mats(
 
         let mat = video_frame_to_mat(&frame, frame.width() as i32, frame.height() as i32);
         let mat = mat.map(|mat| VideoFrame { mat, timestamp });
-        state.frame_buffer.push_back(mat);
+        frame_buffer.push_back(mat);
     }
 }
 

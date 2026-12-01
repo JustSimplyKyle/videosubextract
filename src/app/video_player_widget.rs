@@ -1,22 +1,19 @@
 use crate::app::{Outcome, WARNING_CHANNEL, format_duration};
 use cosmic::Apply;
 use eyre::Context;
+use futures::StreamExt;
 use iced::alignment::Horizontal;
-use iced::futures::SinkExt;
 use iced::{Alignment, Length, Subscription, Task};
 use iced::{Widget, advanced::graphics::core::length::Constraint};
 use image::RgbaImage;
 use rfd::AsyncFileDialog;
 use std::{
     path::PathBuf,
-    sync::{
-        Arc,
-        atomic::{AtomicBool, Ordering},
-    },
-    time::Duration,
+    sync::atomic::{AtomicU64, Ordering},
+    time::{Duration, Instant},
 };
-use videosubextract::video_player::{self, create_video_player};
-use videosubextract::{fl, video_player::VideoPlayerController};
+use videosubextract::fl;
+use videosubextract::video_player::{self, DecoderInfo, VideoDecoder};
 use vse_ui::{self as cosmic, Composition, icon_button, widget};
 
 /// A missing player means no video has been loaded.
@@ -37,15 +34,19 @@ impl std::ops::DerefMut for Model {
     }
 }
 
-/// Constructed only after opening the video and creating its controller succeed.
+/// Constructed only after opening the video and starting its decoder thread succeed.
 pub struct Player {
     video_path: PathBuf,
-    video_controller: VideoPlayerController,
+    info: DecoderInfo,
+
+    decoder_handle: DecoderHandle,
+    paused: bool,
+
     video_allocation: Option<(widget::image::Allocation, iced::Size)>,
     current_time: Duration,
     // Keep the requested position visible while pre-seek frames drain.
     pending_seek: Option<Duration>,
-    paused: Arc<AtomicBool>,
+    seek_task: Option<iced::task::Handle>,
     is_allocating_frame: bool,
 }
 
@@ -73,6 +74,7 @@ pub enum PlayerMessage {
     SeekForward(Duration),
     SeekBackward(Duration),
     SeekAbsolute(Duration),
+    SeekError(String),
     VideoError(String),
     PauseToggle,
 }
@@ -81,85 +83,31 @@ impl Player {
     pub fn load(path: PathBuf) -> eyre::Result<Self> {
         let input =
             ffmpeg_the_third::format::input(&path).wrap_err("opening the video with ffmpeg")?;
-        let (controller, _) = create_video_player::<false>(
+        let decoder = VideoDecoder::new(
             input,
             None,
             videosubextract::config::ProcessingResolution::None,
             None,
         )?;
+        let info = decoder.info();
+        let decoder = DecoderHandle::spawn(decoder)?;
         Ok(Self {
             video_path: path,
-            video_controller: controller,
+            info,
+            paused: false,
+            decoder_handle: decoder,
             video_allocation: None,
             current_time: Duration::ZERO,
             pending_seek: None,
-            paused: Arc::new(false.into()),
+            seek_task: None,
             is_allocating_frame: false,
         })
     }
 }
 
-fn update(model: &mut Model, message: Message) -> Outcome<Message> {
-    match message {
-        Message::Loading(LoadingMessage::PickVideo) => Task::perform(
-            async move {
-                let dialog = AsyncFileDialog::new().add_filter(
-                    fl!("video"),
-                    &["mkv", "mp4", "avi", "mov", "webm", "flv", "wmv"],
-                );
-                dialog
-                    .pick_file()
-                    .await
-                    .map(|file| file.path().to_path_buf())
-            },
-            |path| Message::Loading(LoadingMessage::VideoFilePicked(path)),
-        )
-        .apply(Outcome::Run),
-        Message::Loading(
-            LoadingMessage::VideoFilePicked(Some(path)) | LoadingMessage::LoadVideo(path),
-        ) => {
-            // Build the replacement first so a failed load preserves the current video.
-            model.0 = Some(Player::load(path)?);
-            Outcome::None
-        }
-        Message::Loading(LoadingMessage::VideoFilePicked(None)) => Outcome::None,
-        Message::Playback(message) => {
-            let Some(player) = model.as_mut() else {
-                return Outcome::None;
-            };
-            if let PlayerMessage::VideoError(error) = message {
-                model.0 = None;
-                return Outcome::Error(eyre::eyre!("video playback failed: {error}"));
-            }
-            player.update(message).map(Message::Playback)
-        }
-    }
-}
-
-fn subscription(model: &Model) -> Subscription<Message> {
-    model.as_ref().map_or_else(Subscription::none, |player| {
-        player.subscription().map(Message::Playback)
-    })
-}
-
-fn view(model: &Model) -> impl Widget<Message> + '_ {
-    let load = widget::button(widget::text(if model.is_some() {
-        fl!("change-video")
-    } else {
-        fl!("load-video")
-    }))
-    .on_press(Message::Loading(LoadingMessage::PickVideo));
-    match &model.0 {
-        Some(player) => widget::column![player.view().map(Message::Playback), load]
-            .spacing(cosmic::theme::spacing().space_s)
-            .boxed(),
-        None => load.style(cosmic::theme::button::suggested).boxed(),
-    }
-}
-
 impl Player {
-    pub fn is_paused(&self) -> bool {
-        self.paused.load(Ordering::Relaxed)
+    pub const fn is_paused(&self) -> bool {
+        self.paused
     }
 
     fn update(&mut self, message: PlayerMessage) -> Outcome<PlayerMessage> {
@@ -218,37 +166,44 @@ impl Player {
                 self.seek(self.current_time().saturating_sub(duration))
             }
             PlayerMessage::SeekAbsolute(duration) => self.seek(duration.min(self.video_duration())),
+            PlayerMessage::SeekError(error) => {
+                self.pending_seek = None;
+                Outcome::Error(eyre::eyre!("{error}"))
+            }
             PlayerMessage::VideoError(error) => {
                 Outcome::Error(eyre::eyre!("video playback failed: {error}"))
             }
             PlayerMessage::PauseToggle => {
-                self.paused
-                    .update(Ordering::Relaxed, Ordering::Relaxed, |x| !x);
+                self.paused = !self.paused;
                 Outcome::None
             }
         }
     }
 
     pub fn seek(&mut self, target: Duration) -> Outcome<PlayerMessage> {
-        self.video_controller
-            .seek_absolute(target)
-            .wrap_err_with(|| format!("seeking to {:.2}s", target.as_secs_f64()))?;
         self.pending_seek = Some(target);
-        Outcome::None
+        let handle = self.decoder_handle.clone();
+        let decode_preview = self.paused;
+        let (task, abort_handle) =
+            Task::future(async move { handle.seek(target, decode_preview).await })
+                .then(|message| message.map_or_else(Task::none, Task::done))
+                .abortable();
+        if let Some(previous) = self.seek_task.replace(abort_handle) {
+            // if the previous seeked task hasn't finished, drop it so that it proiorizies the current one
+            previous.abort();
+        }
+        Outcome::Run(task)
     }
 
-    pub fn video_duration(&self) -> Duration {
-        self.video_controller.info().video_time
+    pub const fn video_duration(&self) -> Duration {
+        self.info.video_time
     }
 
     fn subscription(&self) -> Subscription<PlayerMessage> {
-        iced::Subscription::run_with(
-            VideoFrameStreamData {
-                controller: self.controller().clone(),
-                paused: self.paused.clone(),
-            },
-            |data| video_frame_stream(data.clone()),
-        )
+        if self.paused {
+            return Subscription::none();
+        }
+        iced::Subscription::run_with(self.decoder_handle.clone(), DecoderHandle::frame_stream)
     }
 
     fn view(&self) -> impl Widget<PlayerMessage> + '_ {
@@ -284,10 +239,6 @@ impl Player {
 
     pub const fn path(&self) -> &PathBuf {
         &self.video_path
-    }
-
-    pub const fn controller(&self) -> &VideoPlayerController {
-        &self.video_controller
     }
 
     pub const fn allocation(&self) -> Option<&(widget::image::Allocation, iced::Size)> {
@@ -331,81 +282,141 @@ fn seek_has_settled(target: Duration, timestamp: Duration) -> bool {
     target.abs_diff(timestamp) <= SEEK_SETTLE_TOLERANCE
 }
 
-#[derive(Clone)]
-struct VideoFrameStreamData {
-    controller: VideoPlayerController,
-    paused: Arc<AtomicBool>,
+static NEXT_PLAYER_ID: AtomicU64 = AtomicU64::new(1);
+
+enum DecoderRequest {
+    NextFrame(async_channel::Sender<Option<PlayerMessage>>),
+    Seek {
+        target: Duration,
+        decode_preview: bool,
+        reply: async_channel::Sender<Option<PlayerMessage>>,
+    },
 }
 
-impl std::hash::Hash for VideoFrameStreamData {
+/// Owns a `VideoDecoder` on a dedicated blocking thread and serializes
+/// async frame-decoding and seek requests against it.
+#[derive(Clone)]
+struct DecoderHandle {
+    id: u64,
+    requests: async_channel::Sender<DecoderRequest>,
+    frame_duration: Duration,
+}
+
+impl std::hash::Hash for DecoderHandle {
     fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
-        self.controller.hash(state);
+        self.id.hash(state);
     }
 }
 
-fn video_frame_stream(
-    VideoFrameStreamData {
-        controller,
-        paused: playback_paused,
-    }: VideoFrameStreamData,
-) -> impl futures::Stream<Item = PlayerMessage> + Send {
-    let frame_rate = controller.info().frame_rate;
-    let frame_duration = Duration::from_secs_f64(1.0 / frame_rate.max(1.0));
+impl DecoderHandle {
+    pub fn spawn(mut decoder: VideoDecoder) -> eyre::Result<Self> {
+        let frame_duration = Duration::from_secs_f64(1.0 / decoder.info().frame_rate.max(1.0));
+        let (requests_tx, requests_rx) = async_channel::bounded::<DecoderRequest>(4);
+        let id = NEXT_PLAYER_ID.fetch_add(1, Ordering::Relaxed);
 
-    iced::stream::channel(
-        2,
-        async move |mut output: futures::channel::mpsc::Sender<PlayerMessage>| {
-            let (sender, receiver) = async_channel::bounded::<PlayerMessage>(2);
-            smol::spawn(smol::unblock(move || {
-                let mut frames = controller.frames::<false>();
-                loop {
-                    if playback_paused.load(Ordering::Relaxed) {
-                        std::thread::sleep(Duration::from_millis(10));
-                        continue;
-                    }
-                    let started = std::time::Instant::now();
-                    match frames.next() {
-                        Some(Ok(frame)) => match video_player::mat_to_rgba(&frame.mat) {
-                            Ok(image) => {
-                                if sender
-                                    .send_blocking(PlayerMessage::VideoFrame {
-                                        image,
-                                        timestamp: frame.timestamp,
-                                    })
-                                    .is_err()
-                                {
-                                    break;
-                                }
+        std::thread::Builder::new()
+            .name(format!("video-player-{id}"))
+            .spawn(move || {
+                while let Ok(request) = requests_rx.recv_blocking() {
+                    match request {
+                        DecoderRequest::NextFrame(reply) => {
+                            if reply.is_closed() {
+                                continue;
                             }
-                            Err(error) => {
-                                sender
-                                    .send_blocking(PlayerMessage::VideoError(error.to_string()))
-                                    .ok();
-                                break;
-                            }
-                        },
-                        Some(Err(error)) => {
-                            sender
-                                .send_blocking(PlayerMessage::VideoError(error.to_string()))
-                                .ok();
-                            break;
+                            let _ = reply.send_blocking(decode_next_frame(&mut decoder));
                         }
-                        None => break,
-                    }
-                    if let Some(remaining) = frame_duration.checked_sub(started.elapsed()) {
-                        std::thread::sleep(remaining);
+                        DecoderRequest::Seek {
+                            target,
+                            decode_preview,
+                            reply,
+                        } => {
+                            if reply.is_closed() {
+                                continue;
+                            }
+                            let message = match decoder.seek_absolute(target) {
+                                Ok(()) if decode_preview => decode_next_frame(&mut decoder),
+                                Ok(()) => None,
+                                Err(error) => Some(PlayerMessage::SeekError(format!(
+                                    "seeking to {:.2}s: {error}",
+                                    target.as_secs_f64()
+                                ))),
+                            };
+                            let _ = reply.send_blocking(message);
+                        }
                     }
                 }
-            }))
-            .detach();
+            })
+            .wrap_err("spawning video player thread")?;
 
-            while let Ok(message) = receiver.recv().await {
-                if output.send(message).await.is_err() {
-                    break;
-                }
-            }
-        },
-    )
+        Ok(Self {
+            id,
+            requests: requests_tx,
+            frame_duration,
+        })
+    }
+
+    // dropping this future simply closes the channel, doesn't cancel the seeking itself
+    pub async fn seek(&self, target: Duration, decode_preview: bool) -> Option<PlayerMessage> {
+        let (reply_tx, reply_rx) = async_channel::bounded(1);
+        let worker_stopped = || {
+            Some(PlayerMessage::SeekError(format!(
+                "seeking to {:.2}s: video decoder thread stopped",
+                target.as_secs_f64()
+            )))
+        };
+        if self
+            .requests
+            .send(DecoderRequest::Seek {
+                target,
+                decode_preview,
+                reply: reply_tx,
+            })
+            .await
+            .is_err()
+        {
+            return worker_stopped();
+        }
+        reply_rx.recv().await.unwrap_or_else(|_| worker_stopped())
+    }
+
+    pub fn frame_stream(&self) -> impl futures::Stream<Item = PlayerMessage> + Send + use<> {
+        let worker = self.clone();
+        frame_ticks(self.frame_duration).filter_map(move |()| {
+            let worker = worker.clone();
+            async move { worker.next_frame().await }
+        })
+    }
+
+    async fn next_frame(&self) -> Option<PlayerMessage> {
+        let (reply_tx, reply_rx) = async_channel::bounded(1);
+        self.requests
+            .send(DecoderRequest::NextFrame(reply_tx))
+            .await
+            .ok()?;
+        reply_rx.recv().await.ok()?
+    }
+}
+
+fn frame_ticks(frame_duration: Duration) -> impl futures::Stream<Item = ()> {
+    futures::stream::unfold(None, move |next_tick: Option<Instant>| async move {
+        if let Some(deadline) = next_tick {
+            smol::Timer::at(deadline).await;
+        }
+        Some(((), Some(Instant::now() + frame_duration)))
+    })
+}
+
+fn decode_next_frame(decoder: &mut VideoDecoder) -> Option<PlayerMessage> {
+    let frame = decoder.next()?.and_then(|frame| {
+        let image = video_player::mat_to_rgba(&frame.mat)?;
+        Ok(PlayerMessage::VideoFrame {
+            image,
+            timestamp: frame.timestamp,
+        })
+    });
+    frame
+        .unwrap_or_else(|error| PlayerMessage::VideoError(error.to_string()))
+        .apply(Some)
 }
 
 impl Composition for Model {
@@ -416,14 +427,60 @@ impl Composition for Model {
     type SubscriptionContext<'a> = ();
 
     fn view<'a>(&'a self, (): Self::ViewContext<'a>) -> impl Widget<Self::Message> + 'a {
-        view(self)
+        let load = widget::button(widget::text(if self.is_some() {
+            fl!("change-video")
+        } else {
+            fl!("load-video")
+        }))
+        .on_press(Message::Loading(LoadingMessage::PickVideo));
+        match &self.0 {
+            Some(player) => widget::column![player.view().map(Message::Playback), load]
+                .spacing(cosmic::theme::spacing().space_s)
+                .boxed(),
+            None => load.style(cosmic::theme::button::suggested).boxed(),
+        }
     }
 
     fn update(&mut self, message: Self::Message, (): Self::UpdateContext<'_>) -> Self::Event {
-        update(self, message)
+        match message {
+            Message::Loading(LoadingMessage::PickVideo) => Task::perform(
+                async move {
+                    let dialog = AsyncFileDialog::new().add_filter(
+                        fl!("video"),
+                        &["mkv", "mp4", "avi", "mov", "webm", "flv", "wmv"],
+                    );
+                    dialog
+                        .pick_file()
+                        .await
+                        .map(|file| file.path().to_path_buf())
+                },
+                |path| Message::Loading(LoadingMessage::VideoFilePicked(path)),
+            )
+            .apply(Outcome::Run),
+            Message::Loading(
+                LoadingMessage::VideoFilePicked(Some(path)) | LoadingMessage::LoadVideo(path),
+            ) => {
+                // Build the replacement first so a failed load preserves the current video.
+                self.0 = Some(Player::load(path)?);
+                Outcome::None
+            }
+            Message::Loading(LoadingMessage::VideoFilePicked(None)) => Outcome::None,
+            Message::Playback(message) => {
+                let Some(player) = self.as_mut() else {
+                    return Outcome::None;
+                };
+                if let PlayerMessage::VideoError(error) = message {
+                    self.0 = None;
+                    return Outcome::Error(eyre::eyre!("video playback failed: {error}"));
+                }
+                player.update(message).map(Message::Playback)
+            }
+        }
     }
 
     fn subscription(&self, (): Self::SubscriptionContext<'_>) -> Subscription<Self::Message> {
-        subscription(self)
+        self.as_ref().map_or_else(Subscription::none, |player| {
+            player.subscription().map(Message::Playback)
+        })
     }
 }
