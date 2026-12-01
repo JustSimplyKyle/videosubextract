@@ -1,5 +1,5 @@
 use super::detection::{self, DetectedTextTableConfig};
-use crate::app::{Composition, Outcome, format_duration};
+use crate::app::{Outcome, format_duration};
 use cosmic::{
     Apply,
     widget::{self, segmented_button::SingleSelectModel},
@@ -13,7 +13,7 @@ use videosubextract::extraction::chapter_writer::{ChapterLocations, EmbedWriter}
 use videosubextract::extraction::chapters::{ChapterOptions, runs_to_chapters};
 use videosubextract::fl;
 use vse_ui::{
-    self as cosmic,
+    self as cosmic, Composition,
     widget::{AnimatedDropdown, segmented_button::SingleSelectModelBuilder},
 };
 
@@ -790,7 +790,7 @@ impl Model {
     }
 }
 
-pub(in crate::app) struct ViewArgs<'a> {
+pub struct ViewArgs<'a> {
     pub subtitles: &'a detection::Subtitles,
     pub chapters: &'a detection::Chapters,
     pub video_path: Option<&'a PathBuf>,

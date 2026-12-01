@@ -7,9 +7,9 @@ use videosubextract::config::{
 };
 use videosubextract::native_video_sub_finder::NativeSearchParams;
 use videosubextract::ocr::OcrModel;
-use vse_ui::icon_button;
 use vse_ui::theme::WithRadius;
 use vse_ui::widget::{AnimatedDropdown, Breakpoint};
+use vse_ui::{Composition, icon_button};
 
 use crate::app::*;
 use iced::{Font, alignment::Vertical};
@@ -180,10 +180,7 @@ impl Model {
 
     /// Other pages can be open before a video has been loaded.
     pub fn video_path(&self) -> Option<&std::path::PathBuf> {
-        match &self.video_player {
-            Some(player) => Some(player.path()),
-            None => None,
-        }
+        self.video_player.as_ref().map(video_player_widget::Player::path)
     }
 
     /// Zero until a video is loaded.
@@ -255,7 +252,7 @@ impl Model {
                 self.original_cpp_expanded = !self.original_cpp_expanded;
                 Outcome::None
             }
-            Message::StartSubtitleDisplay => match &self.video_player {
+            Message::StartSubtitleDisplay => match self.video_player.as_ref() {
                 Some(player) => Outcome::Event(Event::StartSubtitleSearch(
                     player.path().clone(),
                     self.screenshot_selection_scaled,
@@ -812,7 +809,7 @@ impl Model {
     }
 
     fn recompute_scaled_selection(&mut self) {
-        let Some(player) = &self.video_player else {
+        let Some(player) = self.video_player.as_ref() else {
             self.screenshot_selection_scaled = None;
             return;
         };

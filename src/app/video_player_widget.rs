@@ -1,10 +1,10 @@
-use super::*;
-use crate::app::Outcome;
+use crate::app::{Outcome, WARNING_CHANNEL, format_duration};
 use cosmic::Apply;
 use eyre::Context;
-use iced::advanced::graphics::core::length::Constraint;
 use iced::alignment::Horizontal;
 use iced::futures::SinkExt;
+use iced::{Alignment, Length, Subscription, Task};
+use iced::{Widget, advanced::graphics::core::length::Constraint};
 use image::RgbaImage;
 use rfd::AsyncFileDialog;
 use std::{
@@ -15,10 +15,27 @@ use std::{
     },
     time::Duration,
 };
-use vse_ui as cosmic;
+use videosubextract::video_player::{self, create_video_player};
+use videosubextract::{fl, video_player::VideoPlayerController};
+use vse_ui::{self as cosmic, Composition, icon_button, widget};
 
 /// A missing player means no video has been loaded.
-pub type Model = Option<Player>;
+#[derive(Default)]
+pub struct Model(pub Option<Player>);
+
+impl std::ops::Deref for Model {
+    type Target = Option<Player>;
+
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+
+impl std::ops::DerefMut for Model {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.0
+    }
+}
 
 /// Constructed only after opening the video and creating its controller succeed.
 pub struct Player {
@@ -102,7 +119,7 @@ fn update(model: &mut Model, message: Message) -> Outcome<Message> {
             LoadingMessage::VideoFilePicked(Some(path)) | LoadingMessage::LoadVideo(path),
         ) => {
             // Build the replacement first so a failed load preserves the current video.
-            *model = Some(Player::load(path)?);
+            model.0 = Some(Player::load(path)?);
             Outcome::None
         }
         Message::Loading(LoadingMessage::VideoFilePicked(None)) => Outcome::None,
@@ -111,7 +128,7 @@ fn update(model: &mut Model, message: Message) -> Outcome<Message> {
                 return Outcome::None;
             };
             if let PlayerMessage::VideoError(error) = message {
-                *model = None;
+                model.0 = None;
                 return Outcome::Error(eyre::eyre!("video playback failed: {error}"));
             }
             player.update(message).map(Message::Playback)
@@ -132,7 +149,7 @@ fn view(model: &Model) -> impl Widget<Message> + '_ {
         fl!("load-video")
     }))
     .on_press(Message::Loading(LoadingMessage::PickVideo));
-    match model {
+    match &model.0 {
         Some(player) => widget::column![player.view().map(Message::Playback), load]
             .spacing(cosmic::theme::spacing().space_s)
             .boxed(),

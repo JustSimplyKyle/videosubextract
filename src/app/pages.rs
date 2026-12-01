@@ -10,9 +10,9 @@ use iced::alignment::Vertical;
 use iced::{Length, Subscription, Widget};
 use videosubextract::config::{Config, ExtractionTarget};
 use videosubextract::fl;
-use vse_ui::{theme, widget};
+use vse_ui::{Composition, theme, widget};
 
-use crate::app::{Composition, Outcome};
+use crate::app::Outcome;
 
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub enum Page {

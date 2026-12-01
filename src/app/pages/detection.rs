@@ -62,7 +62,7 @@ use videosubextract::native_video_sub_finder::NativeSearchParams;
 use videosubextract::ocr::OcrModel;
 use videosubextract::video_player::CropRect;
 use vse_ui::widget::Viewport;
-use vse_ui::{self as cosmic, icon_button};
+use vse_ui::{self as cosmic, Composition, icon_button};
 
 use crate::app::*;
 use std::time::Duration;

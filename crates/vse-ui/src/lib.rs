@@ -10,6 +10,7 @@ extern crate self as vse_ui;
 
 pub use iced;
 pub type Element<'a, Message> = iced::Element<'a, Message, theme::Theme>;
+use iced::{Subscription, Widget};
 pub use outcome::Outcome;
 pub use theme::Theme;
 
@@ -83,4 +84,24 @@ pub mod font {
     pub const fn semibold() -> iced::Font {
         iced::Font::DEFAULT
     }
+}
+
+pub trait Composition {
+    type Message: 'static;
+    type Event;
+    type ViewContext<'a>
+    where
+        Self: 'a;
+    type UpdateContext<'a>
+    where
+        Self: 'a;
+    type SubscriptionContext<'a>
+    where
+        Self: 'a;
+
+    fn view<'a>(&'a self, context: Self::ViewContext<'a>) -> impl Widget<Self::Message> + 'a;
+
+    fn update(&mut self, message: Self::Message, context: Self::UpdateContext<'_>) -> Self::Event;
+
+    fn subscription(&self, context: Self::SubscriptionContext<'_>) -> Subscription<Self::Message>;
 }

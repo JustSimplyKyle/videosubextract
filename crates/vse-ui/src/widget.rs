@@ -46,7 +46,7 @@ where
 #[macro_export]
 macro_rules! icon_button {
     ($x: expr) => {
-        $crate::widget::button(icon!($x)).style($crate::theme::button::icon)
+        $crate::widget::button($crate::widget::icon!($x)).style($crate::theme::button::icon)
     };
 }
 

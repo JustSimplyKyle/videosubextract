@@ -19,27 +19,7 @@ use videosubextract::{fl, i18n};
 pub(crate) use vse_ui::widget;
 use vse_ui::widget::AnimatedDropdown;
 pub(crate) use vse_ui::widget::icon;
-use vse_ui::{Apply, icon_button, shell, theme};
-
-trait Composition {
-    type Message: 'static;
-    type Event;
-    type ViewContext<'a>
-    where
-        Self: 'a;
-    type UpdateContext<'a>
-    where
-        Self: 'a;
-    type SubscriptionContext<'a>
-    where
-        Self: 'a;
-
-    fn view<'a>(&'a self, context: Self::ViewContext<'a>) -> impl Widget<Self::Message> + 'a;
-
-    fn update(&mut self, message: Self::Message, context: Self::UpdateContext<'_>) -> Self::Event;
-
-    fn subscription(&self, context: Self::SubscriptionContext<'_>) -> Subscription<Self::Message>;
-}
+use vse_ui::{Apply, Composition, icon_button, shell, theme};
 
 pub use vse_ui::Outcome;
 
