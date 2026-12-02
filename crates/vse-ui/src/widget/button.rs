@@ -3,11 +3,12 @@
 use std::marker::PhantomData;
 
 use super::animate::{Animatable, Animated, Binding};
+use crate::delegate_widget;
 use crate::motion::{Mix, mix_oklab};
-use iced::advanced::widget::{Meta, Operation, Tree, tree};
-use iced::advanced::{Layout, Shell, Widget, layout, mouse, overlay, renderer};
+use iced::advanced::widget::Meta;
+use iced::advanced::{Widget, renderer};
 pub use iced::widget::button::*;
-use iced::{Background, Element, Event, Length, Padding, Rectangle, Size, Theme, Vector};
+use iced::{Background, Element, Length, Padding, Theme};
 use springs::SpringConfig;
 
 pub fn button<'a, Message, W>(content: W) -> Button<'a, Message, W>
@@ -89,7 +90,9 @@ where
     #[must_use]
     pub fn style(self, style: impl Fn(&Theme, Status) -> Style + 'a) -> Self {
         let binding = self.animated.binding().clone();
-        self.map_inner(|inner| inner.style(move |theme, status| binding.resolve(style(theme, status))))
+        self.map_inner(|inner| {
+            inner.style(move |theme, status| binding.resolve(style(theme, status)))
+        })
     }
     #[must_use]
     pub fn class(self, class: impl Into<StyleFn<'a, Theme>>) -> Self {
@@ -106,97 +109,13 @@ where
     }
 }
 
-impl<'a, Message, W, Renderer> Widget<Message, Theme, Renderer>
-    for Button<'a, Message, W, Renderer>
+impl<'a, Message, W, Renderer> Widget<Message, Theme, Renderer> for Button<'a, Message, W, Renderer>
 where
     Message: Clone + 'a,
     W: Widget<Message, Theme, Renderer>,
     Renderer: renderer::Renderer,
 {
-    fn size(&self) -> Size<Length> {
-        self.animated.size()
-    }
-
-    fn tag(&self) -> tree::Tag {
-        self.animated.tag()
-    }
-
-    fn state(&self) -> tree::State {
-        self.animated.state()
-    }
-
-    fn diff(&mut self, tree: &mut Tree) {
-        self.animated.diff(tree);
-    }
-
-    fn layout(&mut self, tree: &mut Tree, renderer: &Renderer, limits: &layout::Limits) {
-        self.animated.layout(tree, renderer, limits);
-    }
-
-    fn draw(
-        &self,
-        tree: &Tree,
-        renderer: &mut Renderer,
-        theme: &Theme,
-        style: &renderer::Style,
-        layout: Layout,
-        cursor: mouse::Cursor,
-        viewport: &Rectangle,
-    ) {
-        self.animated
-            .draw(tree, renderer, theme, style, layout, cursor, viewport);
-    }
-
-    fn operate(
-        &mut self,
-        tree: &mut Tree,
-        layout: Layout,
-        viewport: &Rectangle,
-        renderer: &Renderer,
-        operation: &mut dyn Operation,
-    ) {
-        self.animated
-            .operate(tree, layout, viewport, renderer, operation);
-    }
-
-    fn update(
-        &mut self,
-        tree: &mut Tree,
-        event: &Event,
-        layout: Layout,
-        cursor: mouse::Cursor,
-        renderer: &Renderer,
-        shell: &mut Shell<'_, Message>,
-        viewport: &Rectangle,
-    ) {
-        self.animated
-            .update(tree, event, layout, cursor, renderer, shell, viewport);
-    }
-
-    fn mouse_interaction(
-        &self,
-        tree: &Tree,
-        layout: Layout,
-        cursor: mouse::Cursor,
-        viewport: &Rectangle,
-        renderer: &Renderer,
-    ) -> mouse::Interaction {
-        self.animated
-            .mouse_interaction(tree, layout, cursor, viewport, renderer)
-    }
-
-    fn overlay<'b>(
-        &'b mut self,
-        tree: &'b mut Tree,
-        layout: Layout,
-        renderer: &Renderer,
-        viewport: &Rectangle,
-        translation: Vector,
-        window: Size,
-    ) -> Vec<overlay::Element<'b, Message, Theme, Renderer>> {
-        self.animated
-            .overlay(tree, layout, renderer, viewport, translation, window)
-    }
+    delegate_widget!(animated; Message, Theme, Renderer);
 }
 
 impl Mix for Style {

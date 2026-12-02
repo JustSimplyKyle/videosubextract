@@ -676,6 +676,7 @@ impl Model {
         .on_press_maybe((!export_disabled).then_some(Message::Export))
         .width(Length::Shrink);
         let embed = widget::button(widget::text(fl!("embed-into-video-action")))
+            .style(cosmic::theme::button::suggested)
             .on_press_maybe((!embed_disabled).then_some(Message::EmbedIntoVideo))
             .width(Length::Shrink);
         let embed_section = widget::settings::section()

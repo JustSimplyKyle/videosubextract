@@ -87,7 +87,7 @@ pub fn collapsible_section<'a, Message: Clone + 'a>(
 
     column![
         header,
-        expanded.then(|| content),
+        expanded.then_some(content),
         (!expanded).then(|| rule::horizontal(1).style(crate::theme::rule::settings)),
     ]
     .spacing(spacing.space_m)

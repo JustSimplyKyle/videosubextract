@@ -105,3 +105,134 @@ pub trait Composition {
 
     fn subscription(&self, context: Self::SubscriptionContext<'_>) -> Subscription<Self::Message>;
 }
+
+// ## Examples
+// # Full delegation:
+// `delegate_widget!(animated; Message, Theme, Renderer);``
+//
+// # Partial delegation (e.g., custom update, delegate everything else):
+//
+// ```rust
+//     delegate_widget!(
+///        animated; Message, Theme, Renderer;
+///        size, tag, state, diff, layout, draw, operate, mouse_interaction, overlay
+///    );
+// ```
+#[macro_export]
+macro_rules! delegate_widget {
+    ($field:ident; $Message:ty, $Theme:ty, $Renderer:ty $(,)?) => {
+        delegate_widget!(
+            $field; $Message, $Theme, $Renderer;
+            size, tag, state, diff, layout, draw, operate, update, mouse_interaction, overlay
+        );
+    };
+
+    ($field:ident; $Message:ty, $Theme:ty, $Renderer:ty; $($method:ident),+ $(,)?) => {
+        $(delegate_widget!(@m $field, $Message, $Theme, $Renderer, $method);)+
+    };
+
+    (@m $f:ident, $M:ty, $T:ty, $R:ty, size) => {
+        fn size(&self) -> iced::Size<iced::Length> {
+            self.$f.size()
+        }
+    };
+    (@m $f:ident, $M:ty, $T:ty, $R:ty, tag) => {
+        fn tag(&self) -> iced::advanced::widget::tree::Tag {
+            self.$f.tag()
+        }
+    };
+    (@m $f:ident, $M:ty, $T:ty, $R:ty, state) => {
+        fn state(&self) -> iced::advanced::widget::tree::State {
+            self.$f.state()
+        }
+    };
+    (@m $f:ident, $M:ty, $T:ty, $R:ty, diff) => {
+        fn diff(&mut self, tree: &mut iced::advanced::widget::Tree) {
+            self.$f.diff(tree);
+        }
+    };
+    (@m $f:ident, $M:ty, $T:ty, $R:ty, layout) => {
+        fn layout(
+            &mut self,
+            tree: &mut iced::advanced::widget::Tree,
+            renderer: &$R,
+            limits: &iced::advanced::layout::Limits,
+        ) {
+            self.$f.layout(tree, renderer, limits);
+        }
+    };
+    (@m $f:ident, $M:ty, $T:ty, $R:ty, draw) => {
+        fn draw(
+            &self,
+            tree: &iced::advanced::widget::Tree,
+            renderer: &mut $R,
+            theme: &$T,
+            style: &iced::advanced::renderer::Style,
+            layout: iced::advanced::Layout,
+            cursor: iced::mouse::Cursor,
+            viewport: &iced::Rectangle,
+        ) {
+            self.$f.draw(tree, renderer, theme, style, layout, cursor, viewport);
+        }
+    };
+    (@m $f:ident, $M:ty, $T:ty, $R:ty, operate) => {
+        fn operate(
+            &mut self,
+            tree: &mut iced::advanced::widget::Tree,
+            layout: iced::advanced::Layout,
+            viewport: &iced::Rectangle,
+            renderer: &$R,
+            operation: &mut dyn iced::advanced::widget::Operation,
+        ) {
+            self.$f.operate(tree, layout, viewport, renderer, operation);
+        }
+    };
+    (@m $f:ident, $M:ty, $T:ty, $R:ty, update) => {
+        fn update(
+            &mut self,
+            tree: &mut iced::advanced::widget::Tree,
+            event: &iced::Event,
+            layout: iced::advanced::Layout,
+            cursor: iced::mouse::Cursor,
+            renderer: &$R,
+            shell: &mut iced::advanced::Shell<'_, $M>,
+            viewport: &iced::Rectangle,
+        ) {
+            self.$f.update(tree, event, layout, cursor, renderer, shell, viewport);
+        }
+    };
+    (@m $f:ident, $M:ty, $T:ty, $R:ty, mouse_interaction) => {
+        fn mouse_interaction(
+            &self,
+            tree: &iced::advanced::widget::Tree,
+            layout: iced::advanced::Layout,
+            cursor: iced::mouse::Cursor,
+            viewport: &iced::Rectangle,
+            renderer: &$R,
+        ) -> iced::mouse::Interaction {
+            self.$f.mouse_interaction(tree, layout, cursor, viewport, renderer)
+        }
+    };
+    (@m $f:ident, $M:ty, $T:ty, $R:ty, overlay) => {
+        fn overlay<'b>(
+            &'b mut self,
+            tree: &'b mut iced::advanced::widget::Tree,
+            layout: iced::advanced::Layout,
+            renderer: &$R,
+            viewport: &iced::Rectangle,
+            translation: iced::Vector,
+            window: iced::Size,
+        ) -> Vec<iced::overlay::Element<'b, $M, $T, $R>> {
+            self.$f.overlay(tree, layout, renderer, viewport, translation, window)
+        }
+    };
+}
+
+#[macro_export]
+macro_rules! delegate_meta {
+    ($field:ident $(,)?) => {
+        fn is_void(&self) -> bool {
+            self.$field.is_void()
+        }
+    };
+}

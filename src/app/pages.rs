@@ -69,7 +69,6 @@ pub enum Event {
 /// Owns all application pages, the active selection, and cross-page coordination.
 pub struct Pages {
     active: Page,
-    video_frame_rate: f64,
     prepare: prepare::Model,
     subtitle: detection::Subtitles,
     chapters: detection::Chapters,
@@ -80,7 +79,6 @@ impl Pages {
     pub fn new(config: &Config) -> Self {
         Self {
             active: Page::Prepare,
-            video_frame_rate: 24.0,
             prepare: prepare::Model::new(config),
             subtitle: detection::Subtitles::default(),
             chapters: detection::Chapters::default(),
@@ -264,10 +262,10 @@ impl Composition for Pages {
                 .map(Message::Prepare),
             // Searches keep running in the background whichever page is showing.
             self.subtitle
-                .subscription((self.video_frame_rate, self.active == Page::Subtitle))
+                .subscription(self.active == Page::Subtitle)
                 .map(Message::Subtitle),
             self.chapters
-                .subscription((self.video_frame_rate, self.active == Page::Chapters))
+                .subscription(self.active == Page::Chapters)
                 .map(Message::Chapters),
         ];
         match self.active {
