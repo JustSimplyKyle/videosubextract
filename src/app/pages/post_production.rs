@@ -676,6 +676,7 @@ impl Model {
         .on_press_maybe((!export_disabled).then_some(Message::Export))
         .width(Length::Shrink);
         let embed = widget::button(widget::text(fl!("embed-into-video-action")))
+            .style(cosmic::theme::button::suggested)
             .on_press_maybe((!embed_disabled).then_some(Message::EmbedIntoVideo))
             .width(Length::Shrink);
         let embed_section = widget::settings::section()
@@ -824,53 +825,39 @@ fn conversion_stream(
     source: &ConversionStream,
 ) -> impl futures::Stream<Item = Message> + Send + use<> {
     let source = source.clone();
-    iced::stream::channel(32, async move |mut output| {
-        let generation = source.generation;
-        let mut _output = output.clone();
-        let (sender, receiver) = smol::channel::bounded(32);
-        let worker = smol::unblock(move || {
-            let converter = source.config.map(opencc::OpenCC::new);
-            for (target, id, original) in source.inputs.iter() {
-                let text = if converter.is_none() && source.preserve_line_breaks {
-                    None
-                } else {
-                    let text = converter
-                        .as_ref()
-                        .map_or_else(|| original.clone(), |converter| converter.convert(original));
-                    Some(if source.preserve_line_breaks {
-                        text
-                    } else {
-                        text.lines().collect::<Vec<_>>().join(" ")
-                    })
-                };
-                if let Err(e) = sender.send_blocking((*target, *id, text)) {
-                    _output
-                        .try_send(Message::TransformationError {
-                            generation,
-                            error: format!("failis to send error due to {e}"),
-                        })
-                        .ok();
-                    break;
-                }
-            }
-        });
+    let (tx, rx) = async_channel::bounded(32);
 
-        while let Ok((target, id, text)) = receiver.recv().await {
-            if output
-                .send(Message::Transformed {
-                    generation,
-                    target,
-                    id,
+    smol::unblock(move || {
+        let converter = source.config.map(opencc::OpenCC::new);
+        for (target, id, original) in source.inputs.iter() {
+            let text = if converter.is_none() && source.preserve_line_breaks {
+                None
+            } else {
+                let text = converter
+                    .as_ref()
+                    .map_or_else(|| original.clone(), |c| c.convert(original));
+                Some(if source.preserve_line_breaks {
+                    text
+                } else {
+                    text.lines().collect::<Vec<_>>().join(" ")
+                })
+            };
+            if tx
+                .send_blocking(Message::Transformed {
+                    generation: source.generation,
+                    target: *target,
+                    id: *id,
                     text,
                 })
-                .await
                 .is_err()
             {
-                return;
+                break;
             }
         }
-        worker.cancel().await;
     })
+    .detach();
+
+    rx
 }
 
 fn target_label(target: ExtractionTarget) -> String {

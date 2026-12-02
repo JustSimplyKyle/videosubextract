@@ -750,8 +750,8 @@ impl<'a> DetectionView<'a> {
     fn controls(self, viewport: Viewport) -> impl Widget<Message> + 'a {
         let button = match self.model.state {
             State::Empty => Some((fl!("page-prepare"), Message::GoToPrepare(self.model.target))),
-            State::SearchActive => Some((fl!("post-production"), Message::GoToPostProduction)),
-            State::Finished => None,
+            State::SearchActive => None,
+            State::Finished => Some((fl!("post-production"), Message::GoToPostProduction)),
         }
         .map(|(text, msg)| {
             widget::button(widget::text(text))
@@ -1167,7 +1167,7 @@ impl Model {
     }
 
     /// `active` is whether this model's page is showing; only that page takes shortcuts.
-    fn subscription(&self, video_frame_rate: f64, active: bool) -> Subscription<Message> {
+    fn subscription(&self, active: bool) -> Subscription<Message> {
         let mut subscriptions = vec![];
         if self.state.is_search_active()
             && let Some(path) = &self.search_path
@@ -1179,7 +1179,6 @@ impl Model {
                     path: path.clone(),
                 },
                 selection: self.search_selection,
-                frame_rate: video_frame_rate,
                 ocr: ocr.clone(),
                 detector: self.search_detector,
                 native_search_params: self.native_search_params,
@@ -1234,7 +1233,7 @@ impl Composition for Subtitles {
     type Event = Outcome<Message, Event>;
     type ViewContext<'a> = Duration;
     type UpdateContext<'a> = &'a Config;
-    type SubscriptionContext<'a> = (f64, bool);
+    type SubscriptionContext<'a> = bool;
 
     fn view<'a>(
         &'a self,
@@ -1247,11 +1246,8 @@ impl Composition for Subtitles {
         self.0.update(message, config)
     }
 
-    fn subscription(
-        &self,
-        (video_frame_rate, active): Self::SubscriptionContext<'_>,
-    ) -> Subscription<Self::Message> {
-        self.0.subscription(video_frame_rate, active)
+    fn subscription(&self, active: Self::SubscriptionContext<'_>) -> Subscription<Self::Message> {
+        self.0.subscription(active)
     }
 }
 
@@ -1283,7 +1279,7 @@ impl Composition for Chapters {
     type Event = Outcome<Message, Event>;
     type ViewContext<'a> = Duration;
     type UpdateContext<'a> = &'a Config;
-    type SubscriptionContext<'a> = (f64, bool);
+    type SubscriptionContext<'a> = bool;
 
     fn view<'a>(
         &'a self,
@@ -1296,11 +1292,8 @@ impl Composition for Chapters {
         self.0.update(message, config)
     }
 
-    fn subscription(
-        &self,
-        (video_frame_rate, active): Self::SubscriptionContext<'_>,
-    ) -> Subscription<Self::Message> {
-        self.0.subscription(video_frame_rate, active)
+    fn subscription(&self, active: Self::SubscriptionContext<'_>) -> Subscription<Self::Message> {
+        self.0.subscription(active)
     }
 }
 
@@ -1310,7 +1303,7 @@ impl Composition for Model {
     type ViewContext<'a> = Duration;
     type UpdateContext<'a> = &'a Config;
     /// The video frame rate, and whether this model's page is showing.
-    type SubscriptionContext<'a> = (f64, bool);
+    type SubscriptionContext<'a> = bool;
 
     fn view<'a>(
         &'a self,
@@ -1323,11 +1316,8 @@ impl Composition for Model {
         Self::update(self, message, config)
     }
 
-    fn subscription(
-        &self,
-        (video_frame_rate, active): Self::SubscriptionContext<'_>,
-    ) -> Subscription<Self::Message> {
-        Self::subscription(self, video_frame_rate, active)
+    fn subscription(&self, active: Self::SubscriptionContext<'_>) -> Subscription<Self::Message> {
+        Self::subscription(self, active)
     }
 }
 
@@ -1353,7 +1343,6 @@ struct DetectionKey {
 struct DetectionSubscription {
     key: DetectionKey,
     selection: Option<iced::Rectangle>,
-    frame_rate: f64,
     ocr: OcrHandle,
     detector: SubtitleDetector,
     native_search_params: NativeSearchParams,
@@ -1376,7 +1365,6 @@ impl std::hash::Hash for DetectionSubscription {
                 )
             })
             .hash(state);
-        self.frame_rate.to_bits().hash(state);
         self.post_ocr_processing.hash(state);
         self.processing_resolution.hash(state);
         self.target.hash(state);
