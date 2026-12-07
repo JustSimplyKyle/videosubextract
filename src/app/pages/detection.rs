@@ -1,52 +1,22 @@
 //! A text-detection run over one region of the video and its editable results.
 //!
 //! The app keeps one [`Model`] per [`ExtractionTarget`]: each detected run of
-//! text is a [`DetectedText`], a subtitle line or a chapter title depending on the target.
+//! text is a [`DetectedText`], a subtitle line or a chapter title depending on
+//! the target.
 //!
-//! # Source data and presentation state
+//! # Single source of truth and background text conversion
 //!
-//! `DetectedText::subtitle` holds the source cue, including its text and timing.
-//! Editor actions currently copy `Content::text()` back into that cue. Editor
-//! content also holds cursor/selection state; it is not an export representation.
-//! `DisplayOnly` holds an optional transformed-text cache and reads original
-//! text directly from the source cue in its snapshot.
-//! Transformations must never overwrite the source cue. A source replacement
-//! invalidates the affected snapshot's transformed text.
+//! Each [`DetectedText`] owns its source [`Subtitle`] (text and timing), frame
+//! preview, editable [`text_editor::Content`], and cached transformed text
+//! inside [`DetectedTextDisplay`]. Post-production borrows these models directly
+//! rather than synchronizing a duplicate snapshot.
 //!
-//! # Change propagation
-//!
-//! Mutation helpers return a [`ResultsChanged`] describing an already-applied
-//! mutation. They do not notify listeners or synchronize another model. In
-//! [`Model::update`], forward that value as [`Event::SyncWithPostProduction`].
-//! The application handles the event by calling `post_production::Model::sync`
-//! with the latest source results. That method updates the export snapshot,
-//! selects conversion inputs, and advances the conversion generation so stale
-//! asynchronous replies are ignored. Do not call sync from the collection:
-//! coordinating the two models is the application's responsibility.
-//!
-//! A change is an invalidation hint, not a self-contained patch: it contains no
-//! cue data and must be paired with the source state it describes. Preserve event
-//! order. If batching multiple mutations, use `Full` unless all affected IDs are
-//! represented; forwarding only the final targeted change loses earlier changes.
-//! Full synchronization on entry to post-production also covers source resets
-//! that do not emit an event (currently `start_search`).
-//!
-//! # Refactoring direction and current limitations
-//!
-//! Source text lives in `Subtitle`, with editor content and transformed text as
-//! presentation caches. Sync borrows the source collection and copies only cue
-//! data and preview handles for affected IDs; editor content is never copied.
-//! A full rebuild copies every cue. The export snapshot owns its cue data so it
-//! can outlive the borrow of the editing model and keep separate conversion state.
-//!
-//! The current mutation helpers conservatively report changes even for no-op
-//! closures. In particular, cursor/selection actions currently copy text and
-//! invalidate conversions too. A more specific mutation API could report an
-//! optional change only when source text, timing, or membership actually changes.
-//! `Full` resets all transformed caches, and every snapshot sync resets scroll
-//! state; these are current implementation choices, not requirements of the
-//! notification protocol.
+//! Whenever a cue is inserted, replaced, edited, or restored via undo, the
+//! detection model dispatches a transformation request to the shared background
+//! [`ConversionHandle`] thread. Stale replies are dropped by checking each
+//! cue's `text_generation`.
 
+use super::text_converter::{ConversionConfig, ConversionHandle, ConversionInput};
 use crate::app::Outcome;
 use cosmic::widget::text_editor;
 use cosmic::{Apply, Element};
@@ -78,81 +48,108 @@ const RESULT_ROW_OVERSCAN: usize = 3;
 pub struct DetectedTextId(pub(crate) u64);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[must_use]
-/// Invalidation scope for a source mutation that has already happened.
-///
-/// Consume this through [`Event::SyncWithPostProduction`] during normal model
-/// updates. Explicit `Full` values are appropriate when entering post-production
-/// or rebuilding its snapshot. Dropping a value does not undo the mutation.
-pub enum ResultsChanged {
-    /// Rebuild the entire snapshot, including membership and ordering.
-    /// Use for deletion, merge, undo, reset, or several changed cues.
-    Full,
-    /// Replace one existing cue without changing membership or ordering.
-    /// Its transformed cache is invalidated; other cues retain theirs.
-    Targeted(DetectedTextId),
-    /// Add one new cue at the end, preserving existing transformed caches.
-    /// The ID must be new to the destination and present in the source.
-    Append(DetectedTextId),
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct DetectedTextIndex(usize);
 
-#[derive(Debug, Clone, Copy, Default)]
-pub(crate) struct DetectedTextTableConfig {
-    /// Use a compact, one-based cue number instead of the extracted frame preview.
-    pub show_id_instead_of_preview: bool,
-    /// Put the cue's time range above its text to preserve horizontal space.
-    pub timestamp_above_text: bool,
-    /// Render subtitle text without editing controls.
-    pub read_only: bool,
-    /// Show cached transformed text in read-only mode.
-    pub show_transformed: bool,
-    /// Show only the start time: chapters end where the next one starts.
-    pub start_only: bool,
+#[derive(Debug, Clone, Copy)]
+pub enum TableMode {
+    /// Editable rows with image previews, toolbars, and text editors.
+    Editable,
+    /// Read-only rows with cue numbers instead of previews, showing original or transformed text.
+    ReadOnly { show_transformed: bool },
+}
+
+pub struct DetectedTableState {
+    scrollable_id: iced::widget::Id,
+    scroll_offset: f32,
+    viewport_height: f32,
+    scrollbar_jump_status: ScrollbarJumpStatus,
+}
+
+impl Default for DetectedTableState {
+    fn default() -> Self {
+        Self {
+            scrollable_id: iced::widget::Id::unique(),
+            scroll_offset: 0.0,
+            viewport_height: 0.0,
+            scrollbar_jump_status: ScrollbarJumpStatus::NoShow,
+        }
+    }
+}
+
+impl DetectedTableState {
+    pub const fn reset(&mut self) {
+        self.scroll_offset = 0.0;
+        self.viewport_height = 0.0;
+        self.scrollbar_jump_status = ScrollbarJumpStatus::NoShow;
+    }
+
+    pub const fn set_scroll(&mut self, offset: f32, viewport_height: f32) {
+        self.scroll_offset = offset;
+        self.viewport_height = viewport_height;
+    }
+
+    fn handle_scroll(
+        &mut self,
+        at_end: bool,
+        offset: f32,
+        viewport_height: f32,
+    ) -> Outcome<Message, Event> {
+        self.set_scroll(offset, viewport_height);
+        if at_end {
+            self.scrollbar_jump_status = ScrollbarJumpStatus::NoShow;
+            Outcome::None
+        } else if matches!(self.scrollbar_jump_status, ScrollbarJumpStatus::NoShow) {
+            self.scrollbar_jump_status = ScrollbarJumpStatus::TimeoutRunning;
+            Outcome::Run(Task::perform(smol::Timer::after(JUMP_TO_END_DELAY), |_| {
+                Message::ShowJumpToEnd
+            }))
+        } else {
+            Outcome::None
+        }
+    }
+
+    fn jump_to_end(&mut self) -> Outcome<Message, Event> {
+        self.scrollbar_jump_status = ScrollbarJumpStatus::NoShow;
+        Outcome::Run(iced::widget::operation::scrollable::snap_to_end(
+            self.scrollable_id.clone(),
+            Animation::Smooth,
+        ))
+    }
+
+    fn show_jump_to_end(&mut self) {
+        if self.scrollbar_jump_status == ScrollbarJumpStatus::TimeoutRunning {
+            self.scrollbar_jump_status = ScrollbarJumpStatus::DisplayButton;
+        }
+    }
 }
 
 #[derive(Debug, Clone)]
 pub struct DetectedText {
     id: DetectedTextId,
+    text_generation: u64,
     pub subtitle: Subtitle,
     pub preview: widget::image::Handle,
     display: DetectedTextDisplay,
 }
 
 #[derive(Debug, Clone)]
-pub enum DetectedTextDisplay {
-    Editor(text_editor::Content),
-    DisplayOnly { transformed: Option<String> },
+pub struct DetectedTextDisplay {
+    pub editor: text_editor::Content,
+    pub transformed: Option<String>,
 }
 
 impl DetectedText {
-    pub fn new_with_editor(
-        id: DetectedTextId,
-        subtitle: Subtitle,
-        preview: widget::image::Handle,
-    ) -> Self {
-        let editor_content = text_editor::Content::with_text(subtitle.text());
-
+    pub fn new(id: DetectedTextId, subtitle: Subtitle, preview: widget::image::Handle) -> Self {
+        let editor = text_editor::Content::with_text(subtitle.text());
         Self {
             id,
+            text_generation: 0,
             subtitle,
             preview,
-            display: DetectedTextDisplay::Editor(editor_content),
-        }
-    }
-
-    pub fn new_with_display(
-        id: DetectedTextId,
-        subtitle: Subtitle,
-        preview: widget::image::Handle,
-    ) -> Self {
-        Self {
-            id,
-            subtitle,
-            preview,
-            display: DetectedTextDisplay::DisplayOnly { transformed: None },
+            display: DetectedTextDisplay {
+                editor,
+                transformed: None,
+            },
         }
     }
 
@@ -161,11 +158,7 @@ impl DetectedText {
     }
 
     pub(crate) fn text_for_display(&self, show_transformed: bool) -> &str {
-        if show_transformed
-            && let DetectedTextDisplay::DisplayOnly {
-                transformed: Some(text),
-            } = &self.display
-        {
+        if show_transformed && let Some(text) = &self.display.transformed {
             return text;
         }
         self.original_text()
@@ -175,24 +168,25 @@ impl DetectedText {
         self.subtitle.text()
     }
 
-    /// Copy cue data into a read-only result without copying editor state.
-    fn readonly_snapshot(&self) -> Self {
-        Self::new_with_display(self.id, self.subtitle.clone(), self.preview.clone())
+    fn invalidate_transformation(&mut self) {
+        self.display.transformed = None;
+        self.text_generation = self.text_generation.wrapping_add(1);
     }
 
-    pub(crate) const fn needs_transformation(&self) -> bool {
-        matches!(
-            &self.display,
-            DetectedTextDisplay::DisplayOnly {
-                transformed: None,
-                ..
-            }
-        )
+    fn set_text(&mut self, text: String) {
+        self.subtitle.set_text(text);
+        self.invalidate_transformation();
     }
 
     fn set_transformed_text(&mut self, text: Option<String>) {
-        if let DetectedTextDisplay::DisplayOnly { transformed, .. } = &mut self.display {
-            *transformed = text;
+        self.display.transformed = text;
+    }
+
+    fn conversion_input(&self) -> ConversionInput {
+        ConversionInput {
+            id: self.id,
+            text_generation: self.text_generation,
+            text: self.original_text().to_owned(),
         }
     }
 }
@@ -201,16 +195,6 @@ impl DetectedText {
 pub struct DetectedTexts(IndexMap<DetectedTextId, DetectedText>);
 
 impl DetectedTexts {
-    /// Copy source cues into a read-only snapshot, preserving IDs and order.
-    /// Editor content is deliberately excluded from the copy.
-    pub(crate) fn readonly_snapshot(&self) -> Self {
-        Self(
-            self.iter()
-                .map(|result| (result.id, result.readonly_snapshot()))
-                .collect(),
-        )
-    }
-
     pub(crate) fn len(&self) -> usize {
         self.0.len()
     }
@@ -223,44 +207,23 @@ impl DetectedTexts {
         self.0.values()
     }
 
-    fn get_index(&self, index: usize) -> Option<&DetectedText> {
-        self.0.get_index(index).map(|(_, result)| result)
-    }
-
     fn get(&self, id: DetectedTextId) -> Option<&DetectedText> {
         self.0.get(&id)
+    }
+
+    fn get_mut(&mut self, id: DetectedTextId) -> Option<&mut DetectedText> {
+        self.0.get_mut(&id)
     }
 
     fn last(&self) -> Option<&DetectedText> {
         self.0.last().map(|(_, result)| result)
     }
 
-    /// Apply an unrestricted mutation and conservatively invalidate all cues.
-    /// The caller must forward the returned change; no notification is sent here.
-    fn with_mut<R>(
-        &mut self,
-        f: impl FnOnce(&mut IndexMap<DetectedTextId, DetectedText>) -> R,
-    ) -> (R, ResultsChanged) {
-        (f(&mut self.0), ResultsChanged::Full)
-    }
-
-    /// Mutate one existing cue and return its invalidation hint, even for a no-op.
-    /// Returns `None` for a stale ID. The closure must preserve the cue's ID.
-    fn with_mut_entry<R>(
-        &mut self,
-        id: DetectedTextId,
-        f: impl FnOnce(&mut DetectedText) -> R,
-    ) -> Option<(R, ResultsChanged)> {
-        self.0
-            .get_mut(&id)
-            .map(|result| (f(result), ResultsChanged::Targeted(id)))
-    }
-
-    /// Append a fresh ID and return the change for the caller to forward.
-    fn push(&mut self, result: DetectedText) -> ResultsChanged {
-        let id = result.id;
-        assert!(self.0.insert(id, result).is_none(), "subtitle ID is unique");
-        ResultsChanged::Append(id)
+    fn push(&mut self, result: DetectedText) {
+        assert!(
+            self.0.insert(result.id, result).is_none(),
+            "subtitle ID is unique"
+        );
     }
 }
 
@@ -268,7 +231,10 @@ impl std::ops::Index<usize> for DetectedTexts {
     type Output = DetectedText;
 
     fn index(&self, index: usize) -> &Self::Output {
-        self.get_index(index).expect("subtitle index is in bounds")
+        self.0
+            .get_index(index)
+            .map(|(_, result)| result)
+            .expect("subtitle index is in bounds")
     }
 }
 
@@ -286,15 +252,15 @@ pub struct Model {
     target: ExtractionTarget,
     chapter_params: ChapterParams,
     results: DetectedTexts,
-    // pub preview: Option<widget::image::Handle>,
     pub current_timestamp: Duration,
     pub progress_bar: ProgressBar,
-    scrollbar_jump_status: ScrollbarJumpStatus,
+    table: DetectedTableState,
     next_result_id: u64,
-    result_scroll_offset: f32,
-    result_viewport_height: f32,
     zoomed_result_id: Option<DetectedTextId>,
     edit_history: Vec<DetectedTextEdit>,
+    converter: ConversionHandle,
+    conversion_config: ConversionConfig,
+    reconvert_task: Option<iced::task::Handle>,
 }
 
 #[derive(Default)]
@@ -378,6 +344,11 @@ pub enum Message {
         #[debug("{}x{}", preview.width(), preview.height())]
         preview: RgbaImage,
     },
+    Transformed {
+        id: DetectedTextId,
+        text_generation: u64,
+        text: Option<String>,
+    },
     Delete(DetectedTextId),
     MergeWithPrevious(DetectedTextId),
     UndoEdit,
@@ -386,9 +357,7 @@ pub enum Message {
         offset: f32,
         viewport_height: f32,
     },
-    JumpToEnd {
-        id: iced::widget::Id,
-    },
+    JumpToEnd,
     ShowJumpToEnd,
     SearchDone,
     SearchError(String),
@@ -408,9 +377,6 @@ pub enum Message {
 pub enum Event {
     GoToPostProduction,
     GoToPrepare(ExtractionTarget),
-    /// Ask the application to synchronize the export preview from `results()`.
-    /// The source mutation is already committed; this event carries its scope.
-    SyncWithPostProduction(ResultsChanged),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -420,40 +386,29 @@ enum VirtualRowKey {
     BottomSpacer,
 }
 
-/// A virtualized list that only builds the rows near the viewport.
-fn detected_text_table(
-    scroll_offset: f32,
-    viewport_height: f32,
-    results: &DetectedTexts,
-    config: DetectedTextTableConfig,
-) -> impl Widget<Message> + '_ {
-    DetectedTextTable {
-        scroll_offset,
-        viewport_height,
-        results,
-        config,
-    }
-    .view()
-}
-
+/// A virtualized list view over [`DetectedTexts`] backed by [`DetectedTableState`].
 #[derive(Clone, Copy)]
-struct DetectedTextTable<'a> {
-    scroll_offset: f32,
-    viewport_height: f32,
-    results: &'a DetectedTexts,
-    config: DetectedTextTableConfig,
+pub(crate) struct DetectedTableView<'a> {
+    pub state: &'a DetectedTableState,
+    pub results: &'a DetectedTexts,
+    pub mode: TableMode,
+    pub timestamp_above_text: bool,
+    pub start_only: bool,
+    pub show_jump_to_end: bool,
 }
 
-impl<'a> DetectedTextTable<'a> {
+impl<'a> DetectedTableView<'a> {
     fn row_pitch() -> f32 {
         RESULT_ROW_HEIGHT
     }
+
     fn visible_result_range(self, result_count: usize) -> std::ops::Range<usize> {
         let first_visible =
-            ((self.scroll_offset / Self::row_pitch()).floor() as usize).min(result_count);
+            ((self.state.scroll_offset / Self::row_pitch()).floor() as usize).min(result_count);
 
-        let visible_end = (((self.scroll_offset + self.viewport_height) / Self::row_pitch()).ceil()
-            as usize)
+        let visible_end = (((self.state.scroll_offset + self.state.viewport_height)
+            / Self::row_pitch())
+        .ceil() as usize)
             .max(first_visible.saturating_add(1))
             .min(result_count);
 
@@ -462,6 +417,7 @@ impl<'a> DetectedTextTable<'a> {
                 .saturating_add(RESULT_ROW_OVERSCAN)
                 .min(result_count)
     }
+
     fn spacer(amount: usize) -> impl Widget<Message> {
         let height = amount as f32 * Self::row_pitch();
 
@@ -470,6 +426,17 @@ impl<'a> DetectedTextTable<'a> {
 
     fn wrap_row(item: impl Widget<Message> + 'a) -> impl Widget<Message> + 'a {
         widget::column![item, widget::rule::horizontal(1)].height(Length::Fixed(Self::row_pitch()))
+    }
+
+    fn scrolled(scroll: iced::widget::scrollable::Scroll) -> Message {
+        let viewport = scroll.viewport;
+        let content_fits = viewport.content.height <= viewport.bounds.height + 1.0;
+        let at_end = content_fits || viewport.relative_offset().y >= 0.999;
+        Message::Scrolled {
+            at_end,
+            offset: viewport.absolute_offset().y,
+            viewport_height: viewport.bounds.height,
+        }
     }
 
     fn active_subtitles(
@@ -534,6 +501,7 @@ impl<'a> DetectedTextTable<'a> {
             .boxed()
         }
     }
+
     fn subtitle_row(
         self,
         viewport: Viewport,
@@ -541,52 +509,58 @@ impl<'a> DetectedTextTable<'a> {
         result: &'a DetectedText,
     ) -> Element<'a, Message> {
         let spacing = cosmic::theme::spacing();
-
         let is_small = !viewport.at_least(widget::Breakpoint::Expanded);
 
-        let leading = if self.config.show_id_instead_of_preview || is_small {
-            widget::text::title3((index.0 + 1).to_string())
-                .apply(widget::container)
-                .width(Length::Fixed(24.0))
-                .center_y(Length::Fill)
-                .style(cosmic::theme::container::card)
-                .boxed()
-        } else {
-            widget::image(result.preview.clone())
-                .content_fit(iced::ContentFit::Contain)
-                .width(Length::Fixed(RESULT_PREVIEW_WIDTH))
-                .height(Length::Fill)
-                .apply(widget::mouse_area)
-                .on_press(Message::ZoomIntoSubtitle { id: result.id })
-                .interaction(iced::mouse::Interaction::Pointer)
-                .boxed()
+        let (leading, subtitle_text, toolbar) = match self.mode {
+            TableMode::ReadOnly { show_transformed } => {
+                let leading = widget::text::title3((index.0 + 1).to_string())
+                    .apply(widget::container)
+                    .width(Length::Fixed(24.0))
+                    .center_y(Length::Fill)
+                    .style(cosmic::theme::container::card)
+                    .boxed();
+                let text = widget::text(result.text_for_display(show_transformed))
+                    .width(Length::Fill)
+                    .height(Length::Fill)
+                    .align_y(iced::alignment::Vertical::Center)
+                    .apply(widget::scrollable)
+                    .horizontal()
+                    .width(Length::Fill)
+                    .height(Length::Fill)
+                    .apply(widget::container)
+                    .style(cosmic::theme::container::secondary)
+                    .padding([spacing.space_s, spacing.space_m])
+                    .center_y(Length::Fill)
+                    .height(Length::Fill)
+                    .boxed();
+                (leading, text, None)
+            }
+            TableMode::Editable => {
+                let leading = if is_small {
+                    widget::text::title3((index.0 + 1).to_string())
+                        .apply(widget::container)
+                        .width(Length::Fixed(24.0))
+                        .center_y(Length::Fill)
+                        .style(cosmic::theme::container::card)
+                        .boxed()
+                } else {
+                    widget::image(result.preview.clone())
+                        .content_fit(iced::ContentFit::Contain)
+                        .width(Length::Fixed(RESULT_PREVIEW_WIDTH))
+                        .height(Length::Fill)
+                        .apply(widget::mouse_area)
+                        .on_press(Message::ZoomIntoSubtitle { id: result.id })
+                        .interaction(iced::mouse::Interaction::Pointer)
+                        .boxed()
+                };
+                let editor = Self::text_editor(result.id, &result.display.editor).boxed();
+                (leading, editor, Some(Self::toolbar(index, result.id)))
+            }
         };
 
-        let subtitle_text = if self.config.read_only {
-            widget::text(result.text_for_display(self.config.show_transformed))
-                .width(Length::Fill)
-                .height(Length::Fill)
-                .align_y(iced::alignment::Vertical::Center)
-                .apply(widget::scrollable)
-                .horizontal()
-                .width(Length::Fill)
-                .height(Length::Fill)
-                .apply(widget::container)
-                .style(cosmic::theme::container::secondary)
-                .padding([spacing.space_s, spacing.space_m])
-                .center_y(Length::Fill)
-                .height(Length::Fill)
-                .boxed()
-        } else {
-            let DetectedTextDisplay::Editor(content) = &result.display else {
-                return widget::text(result.subtitle.text()).boxed();
-            };
-            Self::text_editor(result.id, content).boxed()
-        };
-
-        let timing_and_text = if self.config.timestamp_above_text {
+        let timing_and_text = if self.timestamp_above_text {
             widget::column![
-                Self::timestamp(result, true, self.config.start_only),
+                Self::timestamp(result, true, self.start_only),
                 subtitle_text
             ]
             .spacing(spacing.space_xxs)
@@ -595,7 +569,7 @@ impl<'a> DetectedTextTable<'a> {
             .boxed()
         } else {
             widget::row![
-                Self::timestamp(result, false, self.config.start_only),
+                Self::timestamp(result, false, self.start_only),
                 subtitle_text
             ]
             .spacing(spacing.space_m)
@@ -605,17 +579,14 @@ impl<'a> DetectedTextTable<'a> {
             .boxed()
         };
 
-        widget::row![
-            leading,
-            timing_and_text,
-            (!self.config.read_only).then(|| Self::toolbar(index, result.id)),
-        ]
-        .spacing(spacing.space_m)
-        .padding([spacing.space_s, spacing.space_m])
-        .height(Length::Fill)
-        .align_y(Alignment::Center)
-        .boxed()
+        widget::row![leading, timing_and_text, toolbar]
+            .spacing(spacing.space_m)
+            .padding([spacing.space_s, spacing.space_m])
+            .height(Length::Fill)
+            .align_y(Alignment::Center)
+            .boxed()
     }
+
     fn toolbar(index: DetectedTextIndex, id: DetectedTextId) -> impl Widget<Message> {
         widget::row![
             (index.0 != 0).then(|| Self::merge_with_previous(id)),
@@ -624,6 +595,7 @@ impl<'a> DetectedTextTable<'a> {
         .spacing(cosmic::theme::spacing().space_s)
         .align_y(Alignment::Center)
     }
+
     fn text_editor(
         id: DetectedTextId,
         content: &'a widget::text_editor::Content,
@@ -637,19 +609,33 @@ impl<'a> DetectedTextTable<'a> {
                 style
             })
     }
+
     fn delete(id: DetectedTextId) -> impl Widget<Message> {
         widget::button(icon_button!("edit-delete-symbolic"))
             .on_press(Message::Delete(id))
             .style(cosmic::theme::button::destructive)
     }
+
     fn merge_with_previous(id: DetectedTextId) -> impl Widget<Message> {
         widget::button(icon_button!("go-up-symbolic"))
             .on_press(Message::MergeWithPrevious(id))
             .style(cosmic::theme::button::icon)
     }
-    fn view(self) -> impl Widget<Message> + 'a {
-        // we need a keyed column here because without it, state such as "is text_editor selected" will be lost in scrolling since iced treats every "first row" as the same.
-        widget::adaptive(move |viewport| {
+
+    pub(crate) fn view(self) -> impl Widget<Message> + 'a {
+        let jump_to_end = (self.show_jump_to_end
+            && self.state.scrollbar_jump_status == ScrollbarJumpStatus::DisplayButton)
+            .then_some(
+                widget::button(widget::text(fl!("jump-to-latest")))
+                    .style(cosmic::theme::button::suggested)
+                    .on_press(Message::JumpToEnd)
+                    .apply(iced::widget::bottom_right)
+                    .padding(cosmic::theme::spacing().space_m),
+            );
+
+        // We need a keyed column here so state such as which text_editor is focused
+        // survives scrolling instead of being attached to positional indices.
+        let rows = widget::adaptive(move |viewport| {
             let visible_range = self.visible_result_range(self.results.len());
             let active_subtitles = self.active_subtitles(viewport, visible_range.clone());
 
@@ -663,6 +649,16 @@ impl<'a> DetectedTextTable<'a> {
                 .push(VirtualRowKey::BottomSpacer, bottom_spacer)
                 .width(Length::Fill)
         })
+        .apply(widget::container)
+        .height(Length::Fill)
+        .apply(widget::scrollable)
+        .on_scroll(Self::scrolled)
+        .id(self.state.scrollable_id.clone());
+
+        iced::widget::stack![rows, jump_to_end]
+            .apply(widget::container)
+            .style(cosmic::theme::container::list)
+            .height(Length::Fill)
     }
 }
 
@@ -788,24 +784,16 @@ impl<'a> DetectionView<'a> {
             .map(|x| Self::preview_card(fl!("current"), &x.preview))
     }
 
-    fn scrolled(scroll: iced::widget::scrollable::Scroll) -> Message {
-        let viewport = scroll.viewport;
-        let content_fits = viewport.content.height <= viewport.bounds.height + 1.0;
-        let at_end = content_fits || viewport.relative_offset().y >= 0.999;
-        Message::Scrolled {
-            at_end,
-            offset: viewport.absolute_offset().y,
-            viewport_height: viewport.bounds.height,
-        }
-    }
-
     fn results(self) -> impl Widget<Message> + 'a {
-        let config = DetectedTextTableConfig {
+        DetectedTableView {
+            state: &self.model.table,
+            results: &self.model.results,
+            mode: TableMode::Editable,
             timestamp_above_text: true,
             start_only: self.model.target.is_chapters(),
-            ..Default::default()
-        };
-        self.model.results_table(config, true)
+            show_jump_to_end: true,
+        }
+        .view()
     }
 
     fn zoomed_preview(result: &'a DetectedText) -> impl Widget<Message> + 'a {
@@ -839,9 +827,10 @@ impl<'a> DetectionView<'a> {
 
 impl Model {
     /// A model that only ever holds results for `target`; the app keeps one per target.
-    pub(crate) fn new(target: ExtractionTarget) -> Self {
+    pub(crate) fn new(target: ExtractionTarget, converter: ConversionHandle) -> Self {
         Self {
             target,
+            converter,
             ..Self::default()
         }
     }
@@ -862,41 +851,57 @@ impl Model {
         self.results.0.get_index_of(&id).map(DetectedTextIndex)
     }
 
-    pub(crate) fn results_table(
-        &self,
-        config: DetectedTextTableConfig,
-        show_jump_to_end: bool,
-    ) -> impl Widget<Message> + '_ {
-        let scrollable_id = iced::widget::Id::new("scrollable");
-        let jump_to_end = (show_jump_to_end
-            && self.scrollbar_jump_status == ScrollbarJumpStatus::DisplayButton)
-            .then_some(
-                widget::button(widget::text(fl!("jump-to-latest")))
-                    .style(cosmic::theme::button::suggested)
-                    .on_press(Message::JumpToEnd {
-                        id: scrollable_id.clone(),
+    fn transform_cue(&self, id: DetectedTextId) -> Outcome<Message, Event> {
+        if !self.conversion_config.is_active() {
+            return Outcome::None;
+        }
+        let Some(result) = self.results.get(id) else {
+            return Outcome::None;
+        };
+        let converter = self.converter.clone();
+        let config = self.conversion_config;
+        let input = result.conversion_input();
+        Outcome::Run(
+            Task::future(async move { converter.convert_one(config, input).await }).then(|output| {
+                output.map_or_else(Task::none, |output| {
+                    Task::done(Message::Transformed {
+                        id: output.id,
+                        text_generation: output.text_generation,
+                        text: output.text,
                     })
-                    .apply(iced::widget::bottom_right)
-                    .padding(cosmic::theme::spacing().space_m),
-            );
-
-        let results = detected_text_table(
-            self.result_scroll_offset,
-            self.result_viewport_height,
-            &self.results,
-            config,
+                })
+            }),
         )
-        .apply(widget::container)
-        .height(Length::Fill)
-        .apply(widget::scrollable)
-        .on_scroll(DetectionView::scrolled)
-        .id(scrollable_id);
-
-        iced::widget::stack![results, jump_to_end]
-            .apply(widget::container)
-            .style(cosmic::theme::container::list)
-            .height(Length::Fill)
     }
+
+    /// Apply a new post-production conversion configuration to all existing cues.
+    pub(crate) fn set_conversion_config(&mut self, config: ConversionConfig) -> Task<Message> {
+        self.conversion_config = config;
+        if let Some(previous) = self.reconvert_task.take() {
+            previous.abort();
+        }
+        for result in self.results.0.values_mut() {
+            result.invalidate_transformation();
+        }
+        if !config.is_active() || self.results.is_empty() {
+            return Task::none();
+        }
+        let items = self
+            .results
+            .iter()
+            .map(DetectedText::conversion_input)
+            .collect();
+        let (task, handle) = Task::stream(self.converter.convert_stream(config, items))
+            .map(|output| Message::Transformed {
+                id: output.id,
+                text_generation: output.text_generation,
+                text: output.text,
+            })
+            .abortable();
+        self.reconvert_task = Some(handle);
+        task
+    }
+
     pub fn start_search(
         &mut self,
         path: std::path::PathBuf,
@@ -913,15 +918,15 @@ impl Model {
         self.post_ocr_processing = config.post_ocr_processing;
         self.processing_resolution = config.processing_resolution;
         self.chapter_params = config.chapter_params;
-        let _ = self.results.with_mut(IndexMap::clear);
+        if let Some(previous) = self.reconvert_task.take() {
+            previous.abort();
+        }
+        self.results.0.clear();
         self.current_timestamp = Duration::ZERO;
         self.edit_history.clear();
         self.progress_bar.reset();
-        self.scrollbar_jump_status = ScrollbarJumpStatus::NoShow;
+        self.table.reset();
         self.zoomed_result_id = None;
-        self.next_result_id = 0;
-        self.result_scroll_offset = 0.0;
-        self.result_viewport_height = 0.0;
     }
 
     fn update(&mut self, message: Message, config: &Config) -> Outcome<Message, Event> {
@@ -943,18 +948,29 @@ impl Model {
                     preview.into_raw(),
                 );
                 if replace_previous && let Some(previous_id) = self.results.last().map(|x| x.id) {
-                    let (_, changed) = self.results.with_mut(|results| {
-                        let previous = results.last_mut().unwrap().1;
-                        *previous = DetectedText::new_with_editor(previous_id, subtitle, preview);
-                    });
-                    return Outcome::Event(Event::SyncWithPostProduction(changed));
+                    let previous = self.results.0.last_mut().unwrap().1;
+                    let next_generation = previous.text_generation.wrapping_add(1);
+                    let mut replacement = DetectedText::new(previous_id, subtitle, preview);
+                    replacement.text_generation = next_generation;
+                    *previous = replacement;
+                    return self.transform_cue(previous_id);
                 }
                 let id = DetectedTextId(self.next_result_id);
                 self.next_result_id = self.next_result_id.wrapping_add(1);
-                let changed = self
-                    .results
-                    .push(DetectedText::new_with_editor(id, subtitle, preview));
-                Outcome::Event(Event::SyncWithPostProduction(changed))
+                self.results.push(DetectedText::new(id, subtitle, preview));
+                self.transform_cue(id)
+            }
+            Message::Transformed {
+                id,
+                text_generation,
+                text,
+            } => {
+                if let Some(result) = self.results.get_mut(id)
+                    && result.text_generation == text_generation
+                {
+                    result.set_transformed_text(text);
+                }
+                Outcome::None
             }
             Message::SearchDone => {
                 self.state = State::Finished;
@@ -970,43 +986,17 @@ impl Model {
                 at_end,
                 offset,
                 viewport_height,
-            } => {
-                self.result_scroll_offset = offset;
-                self.result_viewport_height = viewport_height;
-                if at_end {
-                    self.scrollbar_jump_status = ScrollbarJumpStatus::NoShow;
-                    Outcome::None
-                } else if matches!(self.scrollbar_jump_status, ScrollbarJumpStatus::NoShow) {
-                    self.scrollbar_jump_status = ScrollbarJumpStatus::TimeoutRunning;
-
-                    Outcome::Run(Task::perform(smol::Timer::after(JUMP_TO_END_DELAY), |_| {
-                        Message::ShowJumpToEnd
-                    }))
-                } else {
-                    Outcome::None
-                }
-            }
-            Message::JumpToEnd { id } => {
-                self.scrollbar_jump_status = ScrollbarJumpStatus::NoShow;
-                Outcome::Run(iced::widget::operation::scrollable::snap_to_end(
-                    id,
-                    Animation::Smooth,
-                ))
-            }
+            } => self.table.handle_scroll(at_end, offset, viewport_height),
+            Message::JumpToEnd => self.table.jump_to_end(),
             Message::ShowJumpToEnd => {
-                if self.scrollbar_jump_status == ScrollbarJumpStatus::TimeoutRunning {
-                    self.scrollbar_jump_status = ScrollbarJumpStatus::DisplayButton;
-                }
+                self.table.show_jump_to_end();
                 Outcome::None
             }
             Message::Delete(id) => {
                 if let Some(DetectedTextIndex(index)) = self.result_index(id) {
-                    let (result, changed) = self
-                        .results
-                        .with_mut(|results| results.shift_remove_index(index).unwrap().1);
+                    let result = self.results.0.shift_remove_index(index).unwrap().1;
                     self.edit_history
                         .push(DetectedTextEdit::Delete { index, result });
-                    return Outcome::Event(Event::SyncWithPostProduction(changed));
                 }
                 Outcome::None
             }
@@ -1014,64 +1004,70 @@ impl Model {
                 if let Some(DetectedTextIndex(index)) = self.result_index(id)
                     && index > 0
                 {
-                    let ((result, previous_end_timestamp), changed) =
-                        self.results.with_mut(|results| {
-                            let result = results.shift_remove_index(index).unwrap().1;
-                            let previous_end_timestamp = std::mem::replace(
-                                &mut results
-                                    .get_index_mut(index - 1)
-                                    .unwrap()
-                                    .1
-                                    .subtitle
-                                    .end_timestamp,
-                                result.subtitle.end_timestamp,
-                            );
-                            (result, previous_end_timestamp)
-                        });
+                    let result = self.results.0.shift_remove_index(index).unwrap().1;
+                    let previous_end_timestamp = std::mem::replace(
+                        &mut self
+                            .results
+                            .0
+                            .get_index_mut(index - 1)
+                            .unwrap()
+                            .1
+                            .subtitle
+                            .end_timestamp,
+                        result.subtitle.end_timestamp,
+                    );
                     self.edit_history.push(DetectedTextEdit::MergeWithPrevious {
                         index,
                         previous_end_timestamp,
                         result,
                     });
-                    return Outcome::Event(Event::SyncWithPostProduction(changed));
                 }
                 Outcome::None
             }
             Message::UndoEdit => {
-                if let Some(edit) = self.edit_history.pop() {
-                    let (_, changed) = self.results.with_mut(|results| match edit {
-                        DetectedTextEdit::Delete { index, result } => {
-                            let index = index.min(results.len());
-                            results.shift_insert(index, result.id, result);
+                let Some(edit) = self.edit_history.pop() else {
+                    return Outcome::None;
+                };
+                let restored_id = match edit {
+                    DetectedTextEdit::Delete { index, mut result } => {
+                        let id = result.id;
+                        result.invalidate_transformation();
+                        let index = index.min(self.results.len());
+                        self.results.0.shift_insert(index, id, result);
+                        Some(id)
+                    }
+                    DetectedTextEdit::MergeWithPrevious {
+                        index,
+                        previous_end_timestamp,
+                        mut result,
+                    } => {
+                        if let Some(previous) = index
+                            .checked_sub(1)
+                            .and_then(|index| self.results.0.get_index_mut(index))
+                            .map(|(_, result)| result)
+                        {
+                            let id = result.id;
+                            previous.subtitle.end_timestamp = previous_end_timestamp;
+                            result.invalidate_transformation();
+                            let index = index.min(self.results.len());
+                            self.results.0.shift_insert(index, id, result);
+                            Some(id)
+                        } else {
+                            None
                         }
-                        DetectedTextEdit::MergeWithPrevious {
-                            index,
-                            previous_end_timestamp,
-                            result,
-                        } => {
-                            if let Some(previous) = index
-                                .checked_sub(1)
-                                .and_then(|index| results.get_index_mut(index))
-                                .map(|(_, result)| result)
-                            {
-                                previous.subtitle.end_timestamp = previous_end_timestamp;
-                                let index = index.min(results.len());
-                                results.shift_insert(index, result.id, result);
-                            }
-                        }
-                    });
-                    return Outcome::Event(Event::SyncWithPostProduction(changed));
-                }
-                Outcome::None
+                    }
+                };
+                restored_id.map_or(Outcome::None, |id| self.transform_cue(id))
             }
             Message::SubtitleContentEdit { id, action } => {
-                if let Some(((), changed)) = self.results.with_mut_entry(id, |result| {
-                    if let DetectedTextDisplay::Editor(content) = &mut result.display {
-                        content.perform(action);
-                        result.subtitle.set_text(content.text());
+                let is_edit = action.is_edit();
+                if let Some(result) = self.results.get_mut(id) {
+                    result.display.editor.perform(action);
+                    if is_edit {
+                        let text = result.display.editor.text();
+                        result.set_text(text);
+                        return self.transform_cue(id);
                     }
-                }) {
-                    return Outcome::Event(Event::SyncWithPostProduction(changed));
                 }
                 Outcome::None
             }
@@ -1090,75 +1086,6 @@ impl Model {
     pub fn set_ocr_model(&self, ocr: OcrModel) {
         if let Some(search_ocr) = &self.search_ocr {
             search_ocr.set(ocr);
-        }
-    }
-
-    /// Apply a source snapshot using the supplied invalidation scope.
-    ///
-    /// `source` is borrowed from the editing model; only affected cues are copied
-    /// into read-only results, without cloning editor content.
-    /// Unaffected destination entries retain their transformed caches. If a
-    /// targeted ID cannot be resolved, this rebuilds from the supplied snapshot
-    /// and returns `Full`, so the caller can schedule conversion for every cue.
-    /// Append checks that the ID is new and is the last cue in the source, and
-    /// that the collection lengths differ by one; otherwise it rebuilds.
-    /// This updates local state only; it does not emit another source-change event.
-    pub(crate) fn sync_result_from_source(
-        &mut self,
-        source: &DetectedTexts,
-        changed: ResultsChanged,
-    ) -> ResultsChanged {
-        let applied = match changed {
-            ResultsChanged::Full => {
-                self.results = source.readonly_snapshot();
-                ResultsChanged::Full
-            }
-            ResultsChanged::Targeted(id) => {
-                let source_result = source.get(id);
-                let target = self.results.0.get_mut(&id);
-                if let (Some(source_result), Some(target)) = (source_result, target) {
-                    *target = source_result.readonly_snapshot();
-                    ResultsChanged::Targeted(id)
-                } else {
-                    self.results = source.readonly_snapshot();
-                    ResultsChanged::Full
-                }
-            }
-            ResultsChanged::Append(id) => {
-                if let Some(source_result) = source.get(id)
-                    && !self.results.0.contains_key(&id)
-                    && source.len() == self.results.len() + 1
-                    && source.last().map(DetectedText::id) == Some(id)
-                {
-                    self.results.0.insert(id, source_result.readonly_snapshot());
-                    ResultsChanged::Append(id)
-                } else {
-                    self.results = source.readonly_snapshot();
-                    ResultsChanged::Full
-                }
-            }
-        };
-        self.result_scroll_offset = 0.0;
-        self.result_viewport_height = 0.0;
-        self.scrollbar_jump_status = ScrollbarJumpStatus::NoShow;
-        applied
-    }
-
-    pub(crate) fn set_transformed_text(
-        &mut self,
-        id: DetectedTextId,
-        text: Option<String>,
-    ) -> bool {
-        let Some(result) = self.results.0.get_mut(&id) else {
-            return false;
-        };
-        result.set_transformed_text(text);
-        true
-    }
-
-    pub(crate) fn clear_transformed_text(&mut self) {
-        for result in self.results.0.values_mut() {
-            result.set_transformed_text(None);
         }
     }
 
@@ -1208,9 +1135,15 @@ impl Model {
 /// Detection page model specialized for subtitles.
 pub struct Subtitles(Model);
 
+impl Subtitles {
+    pub(crate) fn new(converter: ConversionHandle) -> Self {
+        Self(Model::new(ExtractionTarget::Subtitles, converter))
+    }
+}
+
 impl Default for Subtitles {
     fn default() -> Self {
-        Self(Model::new(ExtractionTarget::Subtitles))
+        Self::new(ConversionHandle::spawn())
     }
 }
 
@@ -1254,9 +1187,15 @@ impl Composition for Subtitles {
 /// Detection page model specialized for chapters.
 pub struct Chapters(Model);
 
+impl Chapters {
+    pub(crate) fn new(converter: ConversionHandle) -> Self {
+        Self(Model::new(ExtractionTarget::Chapters, converter))
+    }
+}
+
 impl Default for Chapters {
     fn default() -> Self {
-        Self(Model::new(ExtractionTarget::Chapters))
+        Self::new(ConversionHandle::spawn())
     }
 }
 
@@ -1570,5 +1509,102 @@ mod tests {
             model.results[1].subtitle.end_timestamp,
             Duration::from_secs(3)
         );
+    }
+
+    #[test]
+    fn insert_and_edit_dispatch_conversion_when_active_but_cursor_move_does_not() {
+        let mut model = Model::default();
+        let config = Config::default();
+
+        // Inactive config dispatches no task on insert.
+        let outcome = model.update(detection(0, 1, "汉字", false), &config);
+        assert!(matches!(outcome, Outcome::None));
+
+        // Activate OpenCC; inserting a new cue dispatches a conversion task.
+        let _ = model.set_conversion_config(ConversionConfig::new(Some("s2t.json"), true));
+        let outcome = model.update(detection(2, 3, "简体", false), &config);
+        assert!(matches!(outcome, Outcome::Run(_)));
+
+        let id = model.results[1].id;
+        let text_generation = model.results[1].text_generation;
+
+        // Applying a matching Transformed message populates transformed text.
+        model.update(
+            Message::Transformed {
+                id,
+                text_generation,
+                text: Some("簡體".to_owned()),
+            },
+            &config,
+        );
+        assert_eq!(model.results[1].text_for_display(true), "簡體");
+
+        // Cursor movement must not clear transformed text or dispatch reconversion.
+        let outcome = model.update(
+            Message::SubtitleContentEdit {
+                id,
+                action: text_editor::Action::Move(text_editor::Motion::Right),
+            },
+            &config,
+        );
+        assert!(matches!(outcome, Outcome::None));
+        assert_eq!(model.results[1].text_for_display(true), "簡體");
+
+        // An actual text edit clears transformed text, bumps text_generation, and dispatches conversion.
+        let outcome = model.update(
+            Message::SubtitleContentEdit {
+                id,
+                action: text_editor::Action::Edit(text_editor::Edit::Insert('!')),
+            },
+            &config,
+        );
+        assert!(matches!(outcome, Outcome::Run(_)));
+        assert_eq!(model.results[1].text_generation, text_generation + 1);
+        assert_eq!(model.results[1].display.transformed, None);
+
+        // A stale text_generation reply is ignored.
+        model.update(
+            Message::Transformed {
+                id,
+                text_generation,
+                text: Some("stale generation".to_owned()),
+            },
+            &config,
+        );
+        assert_eq!(model.results[1].display.transformed, None);
+    }
+
+    #[test]
+    fn disabling_conversion_clears_transformed_text_and_rejects_stale_replies() {
+        let mut model = Model::default();
+        let config = Config::default();
+        model.update(detection(0, 1, "汉字", false), &config);
+        let id = model.results[0].id;
+        let _ = model.set_conversion_config(ConversionConfig::new(Some("s2t.json"), true));
+        let active_generation = model.results[0].text_generation;
+        model.update(
+            Message::Transformed {
+                id,
+                text_generation: active_generation,
+                text: Some("漢字".to_owned()),
+            },
+            &config,
+        );
+        assert_eq!(model.results[0].text_for_display(true), "漢字");
+
+        let _ = model.set_conversion_config(ConversionConfig::default());
+        assert_eq!(model.results[0].display.transformed, None);
+        assert_eq!(model.results[0].text_for_display(true), "汉字");
+
+        // Late reply from the previous config is ignored because text_generation bumped.
+        model.update(
+            Message::Transformed {
+                id,
+                text_generation: active_generation,
+                text: Some("漢字".to_owned()),
+            },
+            &config,
+        );
+        assert_eq!(model.results[0].display.transformed, None);
     }
 }

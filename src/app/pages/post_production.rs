@@ -1,14 +1,14 @@
-use super::detection::{self, DetectedTextTableConfig};
+use super::detection::{self, DetectedTableState, DetectedTableView, TableMode};
+use super::text_converter::ConversionConfig;
 use crate::app::{Outcome, format_duration};
 use cosmic::{
     Apply,
     widget::{self, segmented_button::SingleSelectModel},
 };
-use iced::futures::SinkExt;
 use iced::{Alignment, Length, Subscription, Task, Widget};
 use rfd::AsyncFileDialog;
-use std::{fmt::Write, path::PathBuf, sync::Arc, time::Duration};
-use videosubextract::config::{ChapterParams, Config, ExtractionTarget};
+use std::{fmt::Write, path::PathBuf, time::Duration};
+use videosubextract::config::ExtractionTarget;
 use videosubextract::extraction::chapter_writer::{ChapterLocations, EmbedWriter};
 use videosubextract::extraction::chapters::{ChapterOptions, runs_to_chapters};
 use videosubextract::fl;
@@ -73,57 +73,45 @@ impl ExportFormat {
     }
 }
 
-/// Everything about the source a post-production snapshot is taken from.
-pub(in crate::app) struct SyncSource<'a> {
+/// Borrowed detection tracks and loaded-video metadata used by post-production.
+#[derive(Clone, Copy)]
+pub struct Sources<'a> {
+    pub subtitles: &'a detection::Subtitles,
+    pub chapters: &'a detection::Chapters,
     pub video_path: Option<&'a PathBuf>,
     pub video_duration: Duration,
-    pub target: ExtractionTarget,
-    pub chapter_params: ChapterParams,
-    pub results: &'a detection::DetectedTexts,
+}
+
+impl<'a> Sources<'a> {
+    fn track(&self, target: ExtractionTarget) -> &'a detection::Model {
+        match target {
+            ExtractionTarget::Subtitles => self.subtitles,
+            ExtractionTarget::Chapters => self.chapters,
+        }
+    }
 }
 
 const OPENCC_MODES: [(&str, &str); 6] = [
+    ("s2tw.json", "s2tw — Simplified → Taiwan"),
     ("s2t.json", "s2t — Simplified → Traditional"),
     ("t2s.json", "t2s — Traditional → Simplified"),
-    ("s2tw.json", "s2tw — Simplified → Taiwan"),
     ("tw2s.json", "tw2s — Taiwan → Simplified"),
     ("s2hk.json", "s2hk — Simplified → Hong Kong"),
     ("hk2s.json", "hk2s — Hong Kong → Simplified"),
 ];
 
-#[derive(Clone, Debug)]
-struct ConversionStream {
-    generation: u64,
-    config: Option<&'static str>,
-    preserve_line_breaks: bool,
-    inputs: TransformationInputs,
-}
-
-/// DetectedText IDs are only unique within one track, so each input names its track.
-type TransformationInputs = Arc<[(ExtractionTarget, detection::DetectedTextId, String)]>;
-
-impl std::hash::Hash for ConversionStream {
-    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
-        self.generation.hash(state);
-    }
-}
-
 pub struct Model {
     /// Which track the preview and the format/export controls work on.
     tracks: SingleSelectModel<ExtractionTarget>,
     formats: SingleSelectModel<ExportFormat>,
-    video_path: Option<PathBuf>,
-    video_duration: Duration,
-    chapter_params: ChapterParams,
     preview_modes: SingleSelectModel<PreviewMode>,
-    filename: String,
+    /// User-entered filename override; `None` falls back to the loaded video's stem.
+    filename: Option<String>,
     opencc_enabled: bool,
     opencc_mode: usize,
     preserve_line_breaks: bool,
-    subtitles_preview: detection::Subtitles,
-    chapters_preview: detection::Chapters,
-    conversion_generation: u64,
-    transformation_inputs: TransformationInputs,
+    subtitles_table: DetectedTableState,
+    chapters_table: DetectedTableState,
 }
 
 impl Default for Model {
@@ -144,18 +132,13 @@ impl Default for Model {
         Self {
             tracks,
             formats,
-            video_path: None,
-            video_duration: Duration::ZERO,
-            chapter_params: ChapterParams::default(),
             preview_modes,
-            filename: "subtitles".into(),
+            filename: None,
             opencc_enabled: false,
             opencc_mode: 0,
             preserve_line_breaks: true,
-            subtitles_preview: detection::Subtitles::default(),
-            chapters_preview: detection::Chapters::default(),
-            conversion_generation: 0,
-            transformation_inputs: Arc::default(),
+            subtitles_table: DetectedTableState::default(),
+            chapters_table: DetectedTableState::default(),
         }
     }
 }
@@ -173,122 +156,49 @@ pub enum Message {
     EmbedIntoVideo,
     EmbedFinished(Result<Option<PathBuf>, String>),
     Preview(ExtractionTarget, detection::Message),
-    Request,
-    Transformed {
-        generation: u64,
-        target: ExtractionTarget,
-        id: detection::DetectedTextId,
-        text: Option<String>,
-    },
-    TransformationError {
-        generation: u64,
-        error: String,
-    },
     ExportSaved(Result<Option<PathBuf>, String>),
 }
 
 pub enum Event {
     Toast(String),
+    ConversionConfigChanged(ConversionConfig),
 }
 
 impl Model {
-    /// Synchronize the export snapshot after a source change or page entry.
-    ///
-    /// The application calls this with the latest subtitle results and the change
-    /// returned by their mutation. `changed` is an invalidation hint, not a patch:
-    /// use `Full` for initial entry or a complete rebuild. Partial changes retain
-    /// unaffected transformed text; a full rebuild invalidates every cue.
-    ///
-    /// Snapshot application may promote a partial change to `Full`. Conversion
-    /// inputs are selected from that applied scope, then `Message::Request`
-    /// advances the generation used by the conversion subscription. This method
-    /// does not itself run the conversion task; the subscription processes the
-    /// inputs and `update` rejects replies from older generations.
-    pub(in crate::app) fn sync(
-        &mut self,
-        source: SyncSource<'_>,
-        changed: detection::ResultsChanged,
-        config: &Config,
-    ) {
-        let SyncSource {
-            video_path,
-            video_duration,
-            target,
-            chapter_params,
-            results,
-        } = source;
-        if let Some(stem) = video_path.and_then(|path| path.file_stem()) {
-            self.filename = stem.to_string_lossy().into_owned();
-        }
-        self.video_path = video_path.cloned();
-        self.video_duration = video_duration;
-        if target.is_chapters() {
-            self.chapter_params = chapter_params;
-        }
-        let changed = self
-            .preview_mut(target)
-            .sync_result_from_source(results, changed);
-        // A new request restarts the conversion stream, so the other track's
-        // pending cues must be requested again too.
-        self.transformation_inputs = match changed {
-            detection::ResultsChanged::Full => self.transformation_inputs_for(
-                ExtractionTarget::ALL.map(|track| (track, track != target)),
-            ),
-            detection::ResultsChanged::Targeted(_) | detection::ResultsChanged::Append(_) => {
-                self.missing_transformation_inputs()
-            }
-        };
-        let _ = self.update(Message::Request, config);
-    }
-
-    fn preview(&self, target: ExtractionTarget) -> &detection::Model {
-        match target {
-            ExtractionTarget::Subtitles => &self.subtitles_preview,
-            ExtractionTarget::Chapters => &self.chapters_preview,
-        }
-    }
-
-    fn preview_mut(&mut self, target: ExtractionTarget) -> &mut detection::Model {
-        match target {
-            ExtractionTarget::Subtitles => &mut self.subtitles_preview,
-            ExtractionTarget::Chapters => &mut self.chapters_preview,
-        }
-    }
-
     fn shown_track(&self) -> ExtractionTarget {
         *self.tracks.active_data()
     }
 
-    /// DetectedTexts to convert from each listed track: all of them, or only the ones
-    /// without converted text when the flag is set.
-    fn transformation_inputs_for(
-        &self,
-        tracks: impl IntoIterator<Item = (ExtractionTarget, bool)>,
-    ) -> TransformationInputs {
-        tracks
-            .into_iter()
-            .flat_map(|(target, only_missing)| {
-                self.preview(target)
-                    .results()
-                    .iter()
-                    .filter(move |result| !only_missing || result.needs_transformation())
-                    .map(move |result| (target, result.id(), result.original_text().to_owned()))
-            })
-            .collect::<Vec<_>>()
-            .into()
+    const fn table(&self, target: ExtractionTarget) -> &DetectedTableState {
+        match target {
+            ExtractionTarget::Subtitles => &self.subtitles_table,
+            ExtractionTarget::Chapters => &self.chapters_table,
+        }
     }
 
-    fn all_transformation_inputs(&self) -> TransformationInputs {
-        self.transformation_inputs_for(ExtractionTarget::ALL.map(|target| (target, false)))
+    const fn table_mut(&mut self, target: ExtractionTarget) -> &mut DetectedTableState {
+        match target {
+            ExtractionTarget::Subtitles => &mut self.subtitles_table,
+            ExtractionTarget::Chapters => &mut self.chapters_table,
+        }
     }
 
-    fn missing_transformation_inputs(&self) -> TransformationInputs {
-        self.transformation_inputs_for(ExtractionTarget::ALL.map(|target| (target, true)))
+    fn effective_filename<'a>(&'a self, video_path: Option<&'a PathBuf>) -> &'a str {
+        if let Some(filename) = &self.filename {
+            return filename;
+        }
+        video_path
+            .and_then(|path| path.file_stem())
+            .and_then(|stem| stem.to_str())
+            .unwrap_or("subtitles")
     }
 
-    fn clear_transformed_text(&mut self) {
-        self.subtitles_preview.clear_transformed_text();
-        self.chapters_preview.clear_transformed_text();
+    pub(crate) fn conversion_config(&self) -> ConversionConfig {
+        ConversionConfig::new(
+            self.opencc_enabled
+                .then_some(OPENCC_MODES[self.opencc_mode].0),
+            self.preserve_line_breaks,
+        )
     }
 
     pub fn refresh_language(&mut self) {
@@ -327,9 +237,9 @@ impl Model {
     }
 
     /// Chapters as they will be exported, with any conversion applied to their titles.
-    fn chapters(&self) -> ChapterLocations {
-        let runs = self
-            .chapters_preview
+    fn chapters(sources: Sources<'_>) -> ChapterLocations {
+        let runs = sources
+            .chapters
             .results()
             .iter()
             .map(|result| {
@@ -340,20 +250,19 @@ impl Model {
             .collect::<Vec<_>>();
         runs_to_chapters(
             &runs,
-            self.video_duration,
+            sources.video_duration,
             &ChapterOptions {
-                min_length: self.chapter_params.min_chapter_length(),
+                min_length: sources.chapters.chapter_params().min_chapter_length(),
                 leading_title: fl!("intro-chapter"),
             },
         )
     }
 
-    fn export_text(&self) -> eyre::Result<String> {
-        let results = self.preview(self.shown_track()).results();
+    fn export_text(&self, sources: Sources<'_>) -> eyre::Result<String> {
+        let results = sources.track(self.shown_track()).results();
         Ok(match self.selected_format() {
-            ExportFormat::FfMetadata => self.chapters().into_ffmetadata()?,
-            ExportFormat::Txt if self.shown_track().is_chapters() => self
-                .chapters()
+            ExportFormat::FfMetadata => Self::chapters(sources).into_ffmetadata()?,
+            ExportFormat::Txt if self.shown_track().is_chapters() => Self::chapters(sources)
                 .0
                 .iter()
                 .map(|chapter| format!("{} {}", format_duration(chapter.start), chapter.name))
@@ -400,7 +309,7 @@ impl Model {
         })
     }
 
-    fn update(&mut self, message: Message, config: &Config) -> Outcome<Message, Event> {
+    fn update(&mut self, message: Message, sources: Sources<'_>) -> Outcome<Message, Event> {
         match message {
             Message::SelectTrack(id) => {
                 self.tracks.activate(id);
@@ -416,60 +325,40 @@ impl Model {
                 Outcome::None
             }
             Message::FilenameChanged(filename) => {
-                self.filename = filename;
+                self.filename = Some(filename);
                 Outcome::None
             }
             Message::ToggleOpenCc(enabled) => {
                 self.opencc_enabled = enabled;
-                self.clear_transformed_text();
-                self.transformation_inputs = self.all_transformation_inputs();
-                self.update(Message::Request, config)
+                Outcome::Event(Event::ConversionConfigChanged(self.conversion_config()))
             }
             Message::SelectOpenCcMode(mode) => {
                 self.opencc_mode = mode.min(OPENCC_MODES.len() - 1);
-                self.clear_transformed_text();
-                self.transformation_inputs = self.all_transformation_inputs();
-                self.update(Message::Request, config)
+                Outcome::Event(Event::ConversionConfigChanged(self.conversion_config()))
             }
             Message::TogglePreserveLineBreaks(preserve) => {
                 self.preserve_line_breaks = preserve;
-                self.clear_transformed_text();
-                self.transformation_inputs = self.all_transformation_inputs();
-                self.update(Message::Request, config)
+                Outcome::Event(Event::ConversionConfigChanged(self.conversion_config()))
             }
             Message::Preview(target, message) => {
-                let _ = self
-                    .preview_mut(target)
-                    .update(message, config)
-                    .map(move |message| Message::Preview(target, message))?;
-                Outcome::None
-            }
-            Message::Request => {
-                self.conversion_generation = self.conversion_generation.wrapping_add(1);
-                Outcome::None
-            }
-            Message::Transformed {
-                generation,
-                target,
-                id,
-                text,
-            } => {
-                if generation == self.conversion_generation {
-                    self.preview_mut(target).set_transformed_text(id, text);
+                if let detection::Message::Scrolled {
+                    offset,
+                    viewport_height,
+                    ..
+                } = message
+                {
+                    self.table_mut(target).set_scroll(offset, viewport_height);
                 }
                 Outcome::None
-            }
-            Message::TransformationError { generation, error } => {
-                if generation == self.conversion_generation {
-                    Outcome::Error(eyre::eyre!(error))
-                } else {
-                    Outcome::None
-                }
             }
             Message::Export => {
-                let contents = self.export_text()?;
+                let contents = self.export_text(sources)?;
                 let extension = self.selected_format().extension();
-                let filename = format!("{}.{}", self.filename.trim(), extension);
+                let filename = format!(
+                    "{}.{}",
+                    self.effective_filename(sources.video_path).trim(),
+                    extension
+                );
                 let filter_name = if self.shown_track().is_chapters() {
                     fl!("chapter-file")
                 } else {
@@ -505,17 +394,20 @@ impl Model {
                 }
             },
             Message::EmbedIntoVideo => {
-                let input = self.video_path.clone()?;
+                let input = sources.video_path.cloned()?;
                 let embed = EmbedWriter {
-                    chapters: (!self.chapters_preview.results().is_empty())
-                        .then(|| self.chapters()),
-                    subtitles: (!self.subtitles_preview.results().is_empty())
-                        .then(|| detection::to_srt(self.subtitles_preview.results())),
+                    chapters: (!sources.chapters.results().is_empty())
+                        .then(|| Self::chapters(sources)),
+                    subtitles: (!sources.subtitles.results().is_empty())
+                        .then(|| detection::to_srt(sources.subtitles.results())),
                 };
                 let extension = input
                     .extension()
                     .map_or_else(|| "mkv".into(), |ext| ext.to_string_lossy().into_owned());
-                let filename = format!("{}.embedded.{extension}", self.filename.trim());
+                let filename = format!(
+                    "{}.embedded.{extension}",
+                    self.effective_filename(sources.video_path).trim()
+                );
                 Outcome::Run(Task::perform(
                     async move {
                         let mut dialog = AsyncFileDialog::new()
@@ -554,7 +446,7 @@ impl Model {
 
     /// `shown` is the source model of the track being previewed; the status describes it.
     fn video_summary<'a>(
-        sources: &ViewArgs<'a>,
+        sources: Sources<'a>,
         shown: &'a detection::Model,
     ) -> impl Widget<Message> + 'a {
         let filename = sources
@@ -620,11 +512,12 @@ impl Model {
     }
 
     /// `export_disabled` is about the shown track; embedding uses both tracks.
-    fn export_settings(
-        &self,
+    fn export_settings<'a>(
+        &'a self,
+        sources: Sources<'a>,
         export_disabled: bool,
         embed_disabled: bool,
-    ) -> impl Widget<Message> + '_ {
+    ) -> impl Widget<Message> + 'a {
         let spacing = cosmic::theme::spacing();
         let track_section = widget::settings::section().title(fl!("track")).add(
             widget::segmented_control::horizontal(&self.tracks)
@@ -633,7 +526,7 @@ impl Model {
         );
         let format_tabs =
             widget::segmented_control::horizontal(&self.formats).on_activate(Message::SelectFormat);
-        let filename = widget::text_input("subtitles", &self.filename)
+        let filename = widget::text_input("subtitles", self.effective_filename(sources.video_path))
             .on_input(Message::FilenameChanged)
             .width(Length::Fixed(220.0));
         let conversion_labels = OPENCC_MODES
@@ -683,8 +576,8 @@ impl Model {
             .title(fl!("embed-into-video"))
             .add(widget::text::caption(fl!(
                 "embed-into-video-description",
-                subtitles = self.subtitles_preview.results().len(),
-                chapters = self.chapters_preview.results().len()
+                subtitles = sources.subtitles.results().len(),
+                chapters = sources.chapters.results().len()
             )))
             .add(embed);
         let sections = vec![
@@ -702,12 +595,12 @@ impl Model {
             .width(Length::FillPortion(2))
     }
 
-    fn export_view<'a>(&'a self, sources: &ViewArgs<'a>) -> impl Widget<Message> + 'a {
+    fn export_view<'a>(&'a self, sources: Sources<'a>) -> impl Widget<Message> + 'a {
         let shown = self.shown_track();
         let show_converted = matches!(self.preview_modes.active_data(), PreviewMode::Converted);
         let preview_toggle = widget::segmented_control::horizontal(&self.preview_modes)
             .on_activate(Message::SelectPreviewMode);
-        let preview_results = self.preview(shown);
+        let shown_source = sources.track(shown);
         let preview = widget::column![
             widget::row![
                 widget::text::title3(fl!("export-preview")),
@@ -715,19 +608,19 @@ impl Model {
                 preview_toggle
             ]
             .align_y(Alignment::Center),
-            widget::text(fl!("showing-cues", count = preview_results.results().len())),
-            preview_results
-                .results_table(
-                    DetectedTextTableConfig {
-                        show_id_instead_of_preview: true,
-                        timestamp_above_text: true,
-                        read_only: true,
-                        show_transformed: show_converted && self.opencc_enabled,
-                        start_only: shown.is_chapters(),
-                    },
-                    false,
-                )
-                .map(move |message| Message::Preview(shown, message)),
+            widget::text(fl!("showing-cues", count = shown_source.results().len())),
+            DetectedTableView {
+                state: self.table(shown),
+                results: shown_source.results(),
+                mode: TableMode::ReadOnly {
+                    show_transformed: show_converted,
+                },
+                timestamp_above_text: true,
+                start_only: shown.is_chapters(),
+                show_jump_to_end: false,
+            }
+            .view()
+            .map(move |message| Message::Preview(shown, message)),
         ]
         .spacing(cosmic::theme::spacing().space_s)
         .padding(cosmic::theme::spacing().space_m)
@@ -738,63 +631,30 @@ impl Model {
 
         let searching =
             sources.subtitles.state.is_search_active() || sources.chapters.state.is_search_active();
-        let source_for = |target| -> &detection::Model {
-            match target {
-                ExtractionTarget::Subtitles => sources.subtitles,
-                ExtractionTarget::Chapters => sources.chapters,
-            }
-        };
         let export_disabled =
-            source_for(shown).state.is_search_active() || preview_results.results().is_empty();
+            shown_source.state.is_search_active() || shown_source.results().is_empty();
         let embed_disabled = searching
-            || self.video_path.is_none()
-            || (self.subtitles_preview.results().is_empty()
-                && self.chapters_preview.results().is_empty());
+            || sources.video_path.is_none()
+            || (sources.subtitles.results().is_empty() && sources.chapters.results().is_empty());
 
         widget::row![
-            self.export_settings(export_disabled, embed_disabled),
+            self.export_settings(sources, export_disabled, embed_disabled),
             preview
         ]
         .spacing(cosmic::theme::spacing().space_s)
         .height(Length::Fill)
     }
 
-    fn view<'a>(&'a self, sources: ViewArgs<'a>) -> impl Widget<Message> + 'a {
+    fn view<'a>(&'a self, sources: Sources<'a>) -> impl Widget<Message> + 'a {
         let spacing = cosmic::theme::spacing();
-        let shown: &detection::Model = match self.shown_track() {
-            ExtractionTarget::Subtitles => sources.subtitles,
-            ExtractionTarget::Chapters => sources.chapters,
-        };
-        let summary = Self::video_summary(&sources, shown);
-        let content = self.export_view(&sources);
+        let shown = sources.track(self.shown_track());
+        let summary = Self::video_summary(sources, shown);
+        let content = self.export_view(sources);
 
         widget::column![summary, content]
             .spacing(spacing.space_s)
             .height(Length::Fill)
     }
-
-    fn subscription(&self) -> Subscription<Message> {
-        if self.transformation_inputs.is_empty() {
-            return Subscription::none();
-        }
-        Subscription::run_with(
-            ConversionStream {
-                generation: self.conversion_generation,
-                config: self
-                    .opencc_enabled
-                    .then_some(OPENCC_MODES[self.opencc_mode].0),
-                preserve_line_breaks: self.preserve_line_breaks,
-                inputs: Arc::clone(&self.transformation_inputs),
-            },
-            conversion_stream,
-        )
-    }
-}
-
-pub struct ViewArgs<'a> {
-    pub subtitles: &'a detection::Subtitles,
-    pub chapters: &'a detection::Chapters,
-    pub video_path: Option<&'a PathBuf>,
 }
 
 impl Composition for Model {
@@ -802,9 +662,9 @@ impl Composition for Model {
 
     type Event = Outcome<Message, Event>;
 
-    type ViewContext<'a> = ViewArgs<'a>;
+    type ViewContext<'a> = Sources<'a>;
 
-    type UpdateContext<'a> = &'a Config;
+    type UpdateContext<'a> = Sources<'a>;
 
     type SubscriptionContext<'a> = ();
 
@@ -817,47 +677,8 @@ impl Composition for Model {
     }
 
     fn subscription(&self, (): Self::SubscriptionContext<'_>) -> Subscription<Self::Message> {
-        Self::subscription(self)
+        Subscription::none()
     }
-}
-
-fn conversion_stream(
-    source: &ConversionStream,
-) -> impl futures::Stream<Item = Message> + Send + use<> {
-    let source = source.clone();
-    let (tx, rx) = async_channel::bounded(32);
-
-    smol::unblock(move || {
-        let converter = source.config.map(opencc::OpenCC::new);
-        for (target, id, original) in source.inputs.iter() {
-            let text = if converter.is_none() && source.preserve_line_breaks {
-                None
-            } else {
-                let text = converter
-                    .as_ref()
-                    .map_or_else(|| original.clone(), |c| c.convert(original));
-                Some(if source.preserve_line_breaks {
-                    text
-                } else {
-                    text.lines().collect::<Vec<_>>().join(" ")
-                })
-            };
-            if tx
-                .send_blocking(Message::Transformed {
-                    generation: source.generation,
-                    target: *target,
-                    id: *id,
-                    text,
-                })
-                .is_err()
-            {
-                break;
-            }
-        }
-    })
-    .detach();
-
-    rx
 }
 
 fn target_label(target: ExtractionTarget) -> String {
@@ -897,38 +718,14 @@ fn embed_into_video(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use iced::futures::StreamExt;
     use image::RgbaImage;
-    use smol::block_on;
+    use videosubextract::config::Config;
     use videosubextract::extraction::Subtitle;
 
-    fn source_with_text(text: &str) -> detection::Model {
-        let mut source = detection::Model::default();
-        source.update(
-            detection::Message::EventFound {
-                subtitle: Subtitle::new(Duration::ZERO, Duration::from_secs(1), text.to_owned()),
-                replace_previous: false,
-                preview: RgbaImage::new(1, 1),
-            },
-            &Config::default(),
-        );
-        source
-    }
-
-    fn subtitles_source(results: &detection::DetectedTexts) -> SyncSource<'_> {
-        SyncSource {
-            video_path: None,
-            video_duration: Duration::ZERO,
-            target: ExtractionTarget::Subtitles,
-            chapter_params: ChapterParams::default(),
-            results,
-        }
-    }
-
-    fn source_with_runs(target: ExtractionTarget, runs: &[(u64, u64, &str)]) -> detection::Model {
-        let mut source = detection::Model::new(target);
+    fn add_runs(model: &mut detection::Model, runs: &[(u64, u64, &str)]) {
+        let config = Config::default();
         for (start, end, text) in runs {
-            let _ = source.update(
+            let _ = model.update(
                 detection::Message::EventFound {
                     subtitle: Subtitle::new(
                         Duration::from_secs(*start),
@@ -938,10 +735,9 @@ mod tests {
                     replace_previous: false,
                     preview: RgbaImage::new(1, 1),
                 },
-                &Config::default(),
+                &config,
             );
         }
-        source
     }
 
     fn select<T: PartialEq + 'static>(
@@ -956,202 +752,105 @@ mod tests {
     }
 
     #[test]
-    fn subtitle_and_chapter_tracks_are_kept_side_by_side() {
-        let config = Config::default();
-        let subtitles = source_with_runs(ExtractionTarget::Subtitles, &[(1, 2, "line")]);
-        let chapters = source_with_runs(ExtractionTarget::Chapters, &[(0, 60, "Song")]);
+    fn subtitle_and_chapter_tracks_are_borrowed_side_by_side() {
+        let mut subtitles = detection::Subtitles::default();
+        add_runs(&mut subtitles, &[(1, 2, "line")]);
+        let mut chapters = detection::Chapters::default();
+        add_runs(&mut chapters, &[(0, 60, "Song")]);
+        let sources = Sources {
+            subtitles: &subtitles,
+            chapters: &chapters,
+            video_path: None,
+            video_duration: Duration::ZERO,
+        };
         let mut model = Model::default();
-        model.sync(
-            subtitles_source(subtitles.results()),
-            detection::ResultsChanged::Full,
-            &config,
-        );
-        model.sync(
-            SyncSource {
-                target: ExtractionTarget::Chapters,
-                ..subtitles_source(chapters.results())
-            },
-            detection::ResultsChanged::Full,
-            &config,
-        );
 
         assert_eq!(model.selected_format(), ExportFormat::Srt);
         assert_eq!(
-            model.export_text().unwrap(),
+            model.export_text(sources).unwrap(),
             "1\n00:00:01,000 --> 00:00:02,000\nline\n\n"
         );
 
         let chapters_track = select(&model.tracks, &ExtractionTarget::Chapters);
-        model.update(Message::SelectTrack(chapters_track), &config);
+        model.update(Message::SelectTrack(chapters_track), sources);
         assert_eq!(model.selected_format(), ExportFormat::FfMetadata);
-        assert_eq!(model.subtitles_preview.results().len(), 1);
-        assert_eq!(model.chapters_preview.results().len(), 1);
-        // Both tracks are queued for conversion, each tagged with its own track.
-        assert_eq!(
-            model
-                .transformation_inputs
-                .iter()
-                .map(|(target, _, text)| (*target, text.as_str()))
-                .collect::<Vec<_>>(),
-            [
-                (ExtractionTarget::Subtitles, "line"),
-                (ExtractionTarget::Chapters, "Song")
-            ]
-        );
     }
 
     #[test]
     fn chapter_results_export_as_chapters() {
-        let config = Config::default();
-        let source = source_with_runs(
-            ExtractionTarget::Chapters,
-            &[(2, 170, "One"), (180, 290, "Two")],
-        );
+        let subtitles = detection::Subtitles::default();
+        let mut chapters = detection::Chapters::default();
+        add_runs(&mut chapters, &[(2, 170, "One"), (180, 290, "Two")]);
+        let sources = Sources {
+            subtitles: &subtitles,
+            chapters: &chapters,
+            video_path: None,
+            video_duration: Duration::from_secs(300),
+        };
         let mut model = Model::default();
-        model.sync(
-            SyncSource {
-                video_duration: Duration::from_secs(300),
-                target: ExtractionTarget::Chapters,
-                ..subtitles_source(source.results())
-            },
-            detection::ResultsChanged::Full,
-            &config,
-        );
         let chapters_track = select(&model.tracks, &ExtractionTarget::Chapters);
-        model.update(Message::SelectTrack(chapters_track), &config);
+        model.update(Message::SelectTrack(chapters_track), sources);
 
         assert_eq!(model.selected_format(), ExportFormat::FfMetadata);
         assert_eq!(
-            model.export_text().unwrap(),
+            model.export_text(sources).unwrap(),
             ";FFMETADATA1\n\
              [CHAPTER]\nTIMEBASE=1/1000\nSTART=0\nEND=180000\ntitle=One\n\
              [CHAPTER]\nTIMEBASE=1/1000\nSTART=180000\nEND=300000\ntitle=Two\n"
         );
 
         let txt = select(&model.formats, &ExportFormat::Txt);
-        model.update(Message::SelectFormat(txt), &config);
-        assert_eq!(model.export_text().unwrap(), "00:00:00 One\n00:03:00 Two");
+        model.update(Message::SelectFormat(txt), sources);
+        assert_eq!(
+            model.export_text(sources).unwrap(),
+            "00:00:00 One\n00:03:00 Two"
+        );
     }
 
     #[test]
-    fn conversion_stream_emits_each_transformed_subtitle() {
-        let id = detection::DetectedTextId(7);
-        let source = ConversionStream {
-            generation: 1,
-            config: Some("s2t.json"),
-            preserve_line_breaks: false,
-            inputs: vec![(ExtractionTarget::Subtitles, id, "汉字\n测试".to_owned())].into(),
+    fn toggling_conversion_settings_emits_config_change() {
+        let subtitles = detection::Subtitles::default();
+        let chapters = detection::Chapters::default();
+        let sources = Sources {
+            subtitles: &subtitles,
+            chapters: &chapters,
+            video_path: None,
+            video_duration: Duration::ZERO,
         };
+        let mut model = Model::default();
 
-        let messages = conversion_stream(&source)
-            .collect::<Vec<_>>()
-            .apply(block_on);
+        let outcome = model.update(Message::ToggleOpenCc(true), sources);
         assert!(matches!(
-            messages.as_slice(),
-            [Message::Transformed {
-                generation: 1,
-                target: ExtractionTarget::Subtitles,
-                id: transformed_id,
-                text: Some(text),
-            }] if *transformed_id == id && text == "漢字 測試"
+            outcome,
+            Outcome::Event(Event::ConversionConfigChanged(config))
+                if config == ConversionConfig::new(Some("s2t.json"), true)
+        ));
+
+        let outcome = model.update(Message::TogglePreserveLineBreaks(false), sources);
+        assert!(matches!(
+            outcome,
+            Outcome::Event(Event::ConversionConfigChanged(config))
+                if config == ConversionConfig::new(Some("s2t.json"), false)
         ));
     }
 
     #[test]
-    fn request_restarts_the_stream_and_stale_items_are_ignored() {
-        let source = source_with_text("汉字");
-        let mut model = Model::default();
-        model.opencc_enabled = true;
-        let config = Config::default();
-        let id = source.results()[0].id();
-        model.sync(
-            subtitles_source(source.results()),
-            detection::ResultsChanged::Full,
-            &config,
-        );
-        let generation = model.conversion_generation;
+    fn filename_uses_video_stem_until_user_overrides_it() {
+        let model = Model::default();
+        let path = PathBuf::from("/tmp/episode01.mkv");
+        assert_eq!(model.effective_filename(Some(&path)), "episode01");
+        assert_eq!(model.effective_filename(None), "subtitles");
 
-        model.update(
-            Message::Transformed {
-                generation: generation.wrapping_sub(1),
-                target: ExtractionTarget::Subtitles,
-                id,
-                text: Some("stale".to_owned()),
-            },
-            &config,
-        );
-        assert_eq!(
-            model.subtitles_preview.results()[0].text_for_display(true),
-            "汉字"
-        );
-
-        model.update(
-            Message::Transformed {
-                generation,
-                target: ExtractionTarget::Subtitles,
-                id,
-                text: Some("漢字".to_owned()),
-            },
-            &config,
-        );
-        assert_eq!(
-            model.subtitles_preview.results()[0].text_for_display(true),
-            "漢字"
-        );
-
-        model.update(Message::Request, &config);
-        assert_eq!(model.conversion_generation, generation.wrapping_add(1));
-        assert_eq!(
-            model.subtitles_preview.results()[0].text_for_display(true),
-            "漢字"
-        );
-    }
-
-    #[test]
-    fn append_sync_preserves_existing_transformed_text() {
-        let mut source = source_with_text("first");
-        let config = Config::default();
-        let first_id = source.results()[0].id();
-        let mut model = Model::default();
-        model.sync(
-            subtitles_source(source.results()),
-            detection::ResultsChanged::Full,
-            &config,
-        );
-        model
-            .subtitles_preview
-            .set_transformed_text(first_id, Some("transformed first".to_owned()));
-
-        let event = source.update(
-            detection::Message::EventFound {
-                subtitle: Subtitle::new(
-                    Duration::from_secs(2),
-                    Duration::from_secs(3),
-                    "second".to_owned(),
-                ),
-                replace_previous: false,
-                preview: RgbaImage::new(1, 1),
-            },
-            &config,
-        );
-        let Outcome::Event(detection::Event::SyncWithPostProduction(changed)) = event else {
-            panic!("append should request synchronization");
+        let mut model = model;
+        let subtitles = detection::Subtitles::default();
+        let chapters = detection::Chapters::default();
+        let sources = Sources {
+            subtitles: &subtitles,
+            chapters: &chapters,
+            video_path: Some(&path),
+            video_duration: Duration::ZERO,
         };
-        model.sync(subtitles_source(source.results()), changed, &config);
-
-        assert_eq!(
-            model.subtitles_preview.results()[0].text_for_display(true),
-            "transformed first"
-        );
-        assert_eq!(
-            model.subtitles_preview.results()[1].text_for_display(true),
-            "second"
-        );
-        assert_eq!(model.transformation_inputs.len(), 1);
-        assert_eq!(
-            model.transformation_inputs[0].0,
-            ExtractionTarget::Subtitles
-        );
-        assert_eq!(model.transformation_inputs[0].1, source.results()[1].id());
+        model.update(Message::FilenameChanged("custom".into()), sources);
+        assert_eq!(model.effective_filename(Some(&path)), "custom");
     }
 }

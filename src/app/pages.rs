@@ -3,16 +3,18 @@
 pub mod detection;
 pub mod post_production;
 pub mod prepare;
+pub mod text_converter;
 
 use std::sync::Arc;
 
 use iced::alignment::Vertical;
-use iced::{Length, Subscription, Widget};
+use iced::{Length, Subscription, Task, Widget};
 use videosubextract::config::{Config, ExtractionTarget};
 use videosubextract::fl;
 use vse_ui::{Composition, theme, widget};
 
 use crate::app::Outcome;
+use text_converter::ConversionHandle;
 
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub enum Page {
@@ -77,11 +79,12 @@ pub struct Pages {
 
 impl Pages {
     pub fn new(config: &Config) -> Self {
+        let converter = ConversionHandle::spawn();
         Self {
             active: Page::Prepare,
             prepare: prepare::Model::new(config),
-            subtitle: detection::Subtitles::default(),
-            chapters: detection::Chapters::default(),
+            subtitle: detection::Subtitles::new(converter.clone()),
+            chapters: detection::Chapters::new(converter),
             post_production: post_production::Model::default(),
         }
     }
@@ -94,53 +97,15 @@ impl Pages {
         self.prepare.settings_view(config).map(Message::Prepare)
     }
 
-    fn sync_post_production(
-        &mut self,
-        target: ExtractionTarget,
-        changed: detection::ResultsChanged,
-        config: &Config,
-    ) {
-        let results: &detection::Model = match target {
-            ExtractionTarget::Subtitles => &self.subtitle,
-            ExtractionTarget::Chapters => &self.chapters,
-        };
-        self.post_production.sync(
-            post_production::SyncSource {
-                video_path: self.prepare.video_path(),
-                video_duration: self.prepare.video_duration(),
-                target,
-                chapter_params: results.chapter_params(),
-                results: results.results(),
-            },
-            changed,
-            config,
-        );
-    }
-
-    fn sync_post_production_fully(&mut self, config: &Config) {
-        for target in ExtractionTarget::ALL {
-            self.sync_post_production(target, detection::ResultsChanged::Full, config);
-        }
-    }
-
-    fn handle_detection_event(
-        &mut self,
-        target: ExtractionTarget,
-        event: detection::Event,
-        config: &mut Config,
-    ) {
+    fn handle_detection_event(&mut self, event: detection::Event, config: &mut Config) {
         match event {
             detection::Event::GoToPostProduction => {
-                self.sync_post_production_fully(config);
                 self.active = Page::PostProduction;
             }
             detection::Event::GoToPrepare(target) => {
                 self.active = Page::Prepare;
                 self.prepare.extraction_targets.activate_value(&target);
                 config.extraction_target = target;
-            }
-            detection::Event::SyncWithPostProduction(changed) => {
-                self.sync_post_production(target, changed, config);
             }
         }
     }
@@ -169,10 +134,11 @@ impl Composition for Pages {
                 .boxed(),
             Page::PostProduction => self
                 .post_production
-                .view(post_production::ViewArgs {
+                .view(post_production::Sources {
                     subtitles: &self.subtitle,
                     chapters: &self.chapters,
                     video_path: self.prepare.video_path(),
+                    video_duration: self.prepare.video_duration(),
                 })
                 .map(Message::PostProduction)
                 .boxed(),
@@ -199,9 +165,6 @@ impl Composition for Pages {
     fn update(&mut self, message: Self::Message, config: Self::UpdateContext<'_>) -> Self::Event {
         match message {
             Message::Select(page) => {
-                if page == Page::PostProduction {
-                    self.sync_post_production_fully(config);
-                }
                 self.active = page;
                 Outcome::None
             }
@@ -231,7 +194,7 @@ impl Composition for Pages {
                     .subtitle
                     .update(message, config)
                     .map(Message::Subtitle)?;
-                self.handle_detection_event(ExtractionTarget::Subtitles, event, config);
+                self.handle_detection_event(event, config);
                 Outcome::None
             }
             Message::Chapters(message) => {
@@ -239,15 +202,34 @@ impl Composition for Pages {
                     .chapters
                     .update(message, config)
                     .map(Message::Chapters)?;
-                self.handle_detection_event(ExtractionTarget::Chapters, event, config);
+                self.handle_detection_event(event, config);
                 Outcome::None
             }
             Message::PostProduction(message) => {
-                let post_production::Event::Toast(message) = self
+                let sources = post_production::Sources {
+                    subtitles: &self.subtitle,
+                    chapters: &self.chapters,
+                    video_path: self.prepare.video_path(),
+                    video_duration: self.prepare.video_duration(),
+                };
+                match self
                     .post_production
-                    .update(message, config)
-                    .map(Message::PostProduction)?;
-                Outcome::Event(Event::Toast(message))
+                    .update(message, sources)
+                    .map(Message::PostProduction)?
+                {
+                    post_production::Event::Toast(message) => Outcome::Event(Event::Toast(message)),
+                    post_production::Event::ConversionConfigChanged(conversion) => {
+                        let subtitles = self
+                            .subtitle
+                            .set_conversion_config(conversion)
+                            .map(Message::Subtitle);
+                        let chapters = self
+                            .chapters
+                            .set_conversion_config(conversion)
+                            .map(Message::Chapters);
+                        Outcome::Run(Task::batch([subtitles, chapters]))
+                    }
+                }
             }
         }
     }
