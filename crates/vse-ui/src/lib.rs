@@ -106,18 +106,18 @@ pub trait Composition {
     fn subscription(&self, context: Self::SubscriptionContext<'_>) -> Subscription<Self::Message>;
 }
 
-// ## Examples
-// # Full delegation:
-// `delegate_widget!(animated; Message, Theme, Renderer);``
-//
-// # Partial delegation (e.g., custom update, delegate everything else):
-//
-// ```rust
-//     delegate_widget!(
+/// ## Examples
+/// # Full delegation:
+/// `delegate_widget!(animated; Message, Theme, Renderer);`
+///
+/// # Partial delegation (e.g., custom update, delegate everything else):
+///
+/// ```ignore
+///     delegate_widget!(
 ///        animated; Message, Theme, Renderer;
 ///        size, tag, state, diff, layout, draw, operate, mouse_interaction, overlay
 ///    );
-// ```
+/// ```
 #[macro_export]
 macro_rules! delegate_widget {
     ($field:ident; $Message:ty, $Theme:ty, $Renderer:ty $(,)?) => {

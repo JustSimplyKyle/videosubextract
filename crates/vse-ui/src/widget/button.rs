@@ -91,7 +91,7 @@ where
     pub fn style(self, style: impl Fn(&Theme, Status) -> Style + 'a) -> Self {
         let binding = self.animated.binding().clone();
         self.map_inner(|inner| {
-            inner.style(move |theme, status| binding.resolve(style(theme, status)))
+            inner.style(move |theme, status| binding.set_target(style(theme, status)))
         })
     }
     #[must_use]
@@ -166,6 +166,6 @@ impl<'a, Message: Clone + 'a, W> From<iced::widget::Button<'a, Message, W>>
     for Animated<iced::widget::Button<'a, Message, W>, iced::widget::button::Style>
 {
     fn from(button: iced::widget::Button<'a, Message, W>) -> Self {
-        Animated::bind(|animate| button.style(animate.wrap(crate::theme::button::standard)))
+        Animated::bind(|animate| button.style(animate.output_of(crate::theme::button::standard)))
     }
 }

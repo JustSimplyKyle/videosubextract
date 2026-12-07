@@ -235,6 +235,7 @@ impl Player {
             self.current_time().as_secs_f64(),
             |seconds| PlayerMessage::SeekAbsolute(Duration::from_secs_f64(seconds)),
         )
+        .apply(widget::AnimatedSlider::from)
     }
 
     pub const fn path(&self) -> &PathBuf {

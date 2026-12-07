@@ -18,7 +18,9 @@ where
     Message: Clone,
 {
     fn from(dropdown: PickList<'a, T, L, V, Message, Theme>) -> Self {
-        Animated::bind(|animate| dropdown.style(animate.wrap(crate::theme::pick_list::standard)))
+        Animated::bind(|animate| {
+            dropdown.style(animate.output_of(crate::theme::pick_list::standard))
+        })
     }
 }
 

@@ -2,13 +2,12 @@
 //!
 //! The parent owns only the boolean; the widget tree owns the spring and its
 //! frames.
-//! Run the demo with `cargo run -p vse-ui --example switch`.
+//! See it on the Controls page of `cargo run -p vse-ui --example gallery`.
 //! This example handles pointer and touch input; keyboard focus is not implemented.
 
-use crate::motion::{Motion, Motions, mix_oklab, presets};
+use crate::motion::{Motions, mix_oklab, presets};
 use crate::widget::Animated;
 use iced::advanced::{Widget, renderer};
-use iced::time::Instant;
 use iced::widget::{Space, Widget as _, button, container, row, stack, transition};
 use iced::{Border, Color, Element, Fill, Theme};
 use std::cell::Cell;
@@ -198,7 +197,7 @@ fn hint<'a, Message: 'a, Renderer: renderer::Renderer + 'a>(
     hovered: Rc<Cell<bool>>,
 ) -> Element<'a, Message, Theme, Renderer> {
     let circle = Animated::bind(|animate| {
-        let color = animate.wrap_unary(move |_: &Theme| {
+        let color = animate.output_of_unary(move |_: &Theme| {
             Color::WHITE.scale_alpha(if hovered.get() { 0.35 } else { 0.0 })
         });
         container(Space::new())
@@ -228,7 +227,11 @@ mod tests {
     use iced::advanced::shell::{Bus, Waker};
     use iced::advanced::widget::Tree;
     use iced::advanced::{Layout, Shell, layout, mouse};
-    use iced::{Event, Point, Rectangle, time::Duration, window};
+    use iced::{
+        Event, Point, Rectangle,
+        time::{Duration, Instant},
+        window,
+    };
 
     type Control = iced::Element<'static, bool, Theme, ()>;
 

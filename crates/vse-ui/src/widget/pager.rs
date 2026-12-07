@@ -8,8 +8,6 @@
 //! widget::pager::horizontal(&self.pages).on_activate(Message::SelectPage)
 //! ```
 
-use iced::time::Instant;
-
 use iced::widget::{Widget, row, space};
 use iced::{Alignment, Color};
 
@@ -65,7 +63,7 @@ fn dot<'a>(active: bool, on_press: Entity) -> impl Widget<Entity> + 'a {
 
     iced::widget::transition(
         (width, presets::gentle()),
-        move || Motion::new(width, Instant::now()),
+        move || Motion::new(width),
         move |motion: &Motion, _| space().width(motion.value()).height(6),
     )
     .apply(button)

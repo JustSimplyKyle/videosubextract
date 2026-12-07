@@ -180,7 +180,9 @@ impl Model {
 
     /// Other pages can be open before a video has been loaded.
     pub fn video_path(&self) -> Option<&std::path::PathBuf> {
-        self.video_player.as_ref().map(video_player_widget::Player::path)
+        self.video_player
+            .as_ref()
+            .map(video_player_widget::Player::path)
     }
 
     /// Zero until a video is loaded.
@@ -523,7 +525,9 @@ impl Model {
             );
         }
 
-        widget::scrollable(widget::settings::view_column(sections)).height(Length::Fill)
+        widget::scrollable(widget::settings::view_column(sections))
+            .height(Length::Fill)
+            .apply(widget::AnimatedScrollable::from)
     }
 
     fn chapter_settings(config: &Config) -> impl Widget<SettingsMessage> + '_ {

@@ -364,6 +364,148 @@ pub mod text_input {
     }
 }
 
+pub mod text_editor {
+    use super::*;
+
+    /// The text input's look, for multi-line fields.
+    pub fn standard(
+        theme: &Theme,
+        status: ::iced::widget::text_editor::Status,
+    ) -> ::iced::widget::text_editor::Style {
+        use ::iced::widget::{text_editor, text_input};
+
+        let status = match status {
+            text_editor::Status::Active => text_input::Status::Active,
+            text_editor::Status::Hovered => text_input::Status::Hovered,
+            text_editor::Status::Focused { is_hovered } => {
+                text_input::Status::Focused { is_hovered }
+            }
+            text_editor::Status::Disabled => text_input::Status::Disabled,
+        };
+        let style = super::text_input::standard(theme, status);
+        text_editor::Style {
+            background: style.background,
+            border: style.border,
+            placeholder: style.placeholder,
+            value: style.value,
+            selection: style.selection,
+        }
+    }
+}
+
+pub mod slider {
+    use super::*;
+
+    /// An accent rail with a handle that grows while hovered or dragged.
+    pub fn standard(
+        _: &Theme,
+        status: ::iced::widget::slider::Status,
+    ) -> ::iced::widget::slider::Style {
+        use ::iced::widget::slider::{Handle, HandleShape, Rail, Status, Style};
+
+        let field = &COSMIC.background(false).component;
+        let (radius, handle) = match status {
+            Status::Active => (7.0, COSMIC.accent.base),
+            Status::Hovered => (9.0, COSMIC.accent.hover),
+            Status::Dragged => (9.0, COSMIC.accent.pressed),
+        };
+        Style {
+            rail: Rail {
+                backgrounds: (
+                    Background::Color(color(COSMIC.accent.base)),
+                    Background::Color(color(field.divider)),
+                ),
+                width: 4.0,
+                border: Border {
+                    radius: 2.0.into(),
+                    ..Border::default()
+                },
+            },
+            handle: Handle {
+                shape: HandleShape::Circle { radius },
+                background: Background::Color(color(handle)),
+                border_width: 0.0,
+                border_color: Color::TRANSPARENT,
+            },
+        }
+    }
+}
+
+pub mod scrollable {
+    use super::*;
+
+    /// Scrollers that stay faint until the pointer enters the scrollable,
+    /// then strengthen over a scrollbar and take the accent while dragged.
+    pub fn standard(
+        _: &Theme,
+        status: ::iced::widget::scrollable::Status,
+    ) -> ::iced::widget::scrollable::Style {
+        use ::iced::widget::scrollable::{AutoScroll, Rail, Scroller, Status, Style};
+
+        let neutral = color(COSMIC.palette.neutral_6);
+        // (pointer over the scrollable, over this bar, dragging this bar)
+        let (over, vertical, horizontal) = match status {
+            Status::Active { .. } => (false, (false, false), (false, false)),
+            Status::Hovered {
+                is_vertical_scrollbar_hovered,
+                is_horizontal_scrollbar_hovered,
+                ..
+            } => (
+                true,
+                (is_vertical_scrollbar_hovered, false),
+                (is_horizontal_scrollbar_hovered, false),
+            ),
+            Status::Dragged {
+                is_vertical_scrollbar_dragged,
+                is_horizontal_scrollbar_dragged,
+                ..
+            } => (
+                true,
+                (false, is_vertical_scrollbar_dragged),
+                (false, is_horizontal_scrollbar_dragged),
+            ),
+        };
+        let rail = |(hovered, dragged): (bool, bool)| {
+            let scroller = if dragged {
+                color(COSMIC.accent.base)
+            } else if hovered {
+                neutral
+            } else if over {
+                neutral.scale_alpha(0.7)
+            } else {
+                neutral.scale_alpha(0.3)
+            };
+            Rail {
+                background: None,
+                border: Border::default(),
+                scroller: Scroller {
+                    background: Background::Color(scroller),
+                    border: Border {
+                        radius: 4.0.into(),
+                        ..Border::default()
+                    },
+                },
+            }
+        };
+        Style {
+            container: ::iced::widget::container::Style::default(),
+            vertical_rail: rail(vertical),
+            horizontal_rail: rail(horizontal),
+            gap: None,
+            auto_scroll: AutoScroll {
+                background: Background::Color(color(COSMIC.bg_component_color())),
+                border: Border {
+                    radius: radius(COSMIC.corner_radii.radius_m),
+                    width: 1.0,
+                    color: color(COSMIC.background(false).component.divider),
+                },
+                shadow: ::iced::Shadow::default(),
+                icon: color(COSMIC.background(false).component.on),
+            },
+        }
+    }
+}
+
 pub mod pick_list {
     use super::*;
 

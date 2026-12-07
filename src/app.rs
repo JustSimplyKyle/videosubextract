@@ -101,6 +101,7 @@ impl AppModel {
                 .boxed(),
         ]))
         .height(Length::Fill)
+        .apply(widget::AnimatedScrollable::from)
     }
 
     fn error_view(&self) -> impl Widget<Message> + '_ {
@@ -123,6 +124,7 @@ impl AppModel {
                 .style(vse_ui::theme::container::card),
         )
         .height(Length::Fill)
+        .apply(widget::AnimatedScrollable::from)
     }
 
     pub fn boot() -> (Self, Task<Message>) {

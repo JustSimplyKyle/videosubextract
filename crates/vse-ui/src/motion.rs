@@ -36,14 +36,13 @@
 //! The `view` closure runs every frame while animating, so keep it cheap.
 //!
 //! ```
-//! use iced::time::Instant;
 //! use iced::widget::{progress_bar, transition};
 //! use vse_ui::motion::{Motion, presets};
 //!
 //! fn smooth_progress<Message: 'static>(progress: f32) -> impl iced::Widget<Message> {
 //!     transition(
 //!         (progress, presets::gentle()),
-//!         || Motion::new(0.0, Instant::now()),
+//!         || Motion::new(0.0),
 //!         |motion: &Motion, _| progress_bar(0.0..=1.0, motion.value()),
 //!     )
 //! }
@@ -54,7 +53,6 @@
 //! the parent shows it or [`EarlyExitMotion::is_present`] holds:
 //!
 //! ```
-//! use iced::time::Instant;
 //! use iced::widget::{text, transition};
 //! use iced::{Color, Widget};
 //! use vse_ui::motion::{EarlyExitMotion, Motion, presets};
@@ -62,7 +60,7 @@
 //! fn toast<Message: 'static>(visible: bool) -> impl Widget<Message> {
 //!     transition(
 //!         (if visible { 1.0 } else { 0.0 }, presets::quick()),
-//!         || EarlyExitMotion::new(Motion::new(0.0, Instant::now()), 0.01),
+//!         || EarlyExitMotion::new(Motion::new(0.0), 0.01),
 //!         move |exit: &EarlyExitMotion, _| {
 //!             // A void `None` unmounts the content once the exit is done.
 //!             (visible || exit.is_present()).then(|| {
@@ -81,7 +79,7 @@
 //! use vse_ui::motion::{Motion, SpringConfig, mix_oklab};
 //!
 //! let now = Instant::now();
-//! let mut progress = Motion::new(0.0, now)
+//! let mut progress = Motion::new(0.0)
 //!     .with_config(SpringConfig::new().duration(0.3).bounce(0.0));
 //! progress.retarget(1.0, now);
 //! progress.advance(now + Duration::from_millis(80));
@@ -97,6 +95,8 @@ use springs::Spring;
 
 mod blend;
 pub use blend::{AnimationState, Blend, Mix};
+
+pub mod style;
 
 /// Configuration for the underlying analytical spring solver.
 ///
@@ -127,11 +127,11 @@ pub use springs::SpringConfig;
 /// use vse_ui::motion::{Motion, presets};
 ///
 /// let now = Instant::now();
-/// let mut offset = Motion::new_with_config(0.0, now, presets::quick());
+/// let mut offset = Motion::new_with_config(0.0, presets::quick());
 /// offset.retarget(100.0, now);
 ///
 /// // The builder form is equivalent:
-/// let opacity = Motion::new(0.0, now).with_config(presets::slow());
+/// let opacity = Motion::new(0.0).with_config(presets::slow());
 /// ```
 ///
 /// Gentle, quick, and bouncy are underdamped and can overshoot. Clamp their output
@@ -176,7 +176,7 @@ pub mod presets {
 #[derive(Clone)]
 pub struct Motion {
     spring: Spring<f32>,
-    now: Instant,
+    now: Option<Instant>,
 }
 
 impl Motion {
@@ -184,20 +184,20 @@ impl Motion {
     ///
     /// The default epsilon is `0.0001`, suitable for normalized UI progress.
     /// Initialize once on first mount, using the actual incoming property value.
-    pub fn new(initial: f32, now: Instant) -> Self {
-        Self::new_with_config(initial, now, SpringConfig::new().duration(0.3).bounce(0.0))
+    pub fn new(initial: f32) -> Self {
+        Self::new_with_config(initial, SpringConfig::new().duration(0.3).bounce(0.0))
     }
 
     /// Start at rest using an explicit configuration, such as [`presets::quick`].
     ///
-    /// Equivalent to `Motion::new(initial, now).with_config(config)`. Prefer this
+    /// Equivalent to `Motion::new(initial).with_config(config)`. Prefer this
     /// constructor when choosing a preset on first mount in `Component::diff`.
-    pub fn new_with_config(initial: f32, now: Instant, config: SpringConfig) -> Self {
+    pub fn new_with_config(initial: f32, config: SpringConfig) -> Self {
         Self {
             spring: Spring::new(initial)
                 .with_config(config)
                 .with_epsilon(0.0001),
-            now,
+            now: None,
         }
     }
 
@@ -243,12 +243,13 @@ impl Motion {
     /// Equal or older timestamps are ignored: a queued redraw may predate a
     /// property change handled in `diff`. Never move the animation clock backwards.
     pub fn advance(&mut self, now: Instant) {
-        if now <= self.now {
+        if Some(now) <= self.now {
             return;
         }
-        self.spring
-            .advance(now.duration_since(self.now).as_secs_f64());
-        self.now = now;
+        if let Some(prev) = self.now {
+            self.spring.advance(now.duration_since(prev).as_secs_f64());
+        }
+        self.now = Some(now);
     }
 
     /// Read the displayed value, without advancing time or clamping overshoot.
@@ -319,17 +320,13 @@ impl iced::widget::transition::Program for Motion {
 /// color.
 ///
 /// ```
-/// use iced::time::Instant;
 /// use iced::widget::{column, progress_bar, transition};
 /// use vse_ui::motion::{Motion, Motions, presets};
 ///
 /// fn bars<Message: 'static>(target: f32) -> impl iced::Widget<Message> {
 ///     transition(
 ///         [(target, presets::bouncy()), (target, presets::snappy())],
-///         move || {
-///             let now = Instant::now();
-///             Motions([Motion::new(target, now), Motion::new(target, now)])
-///         },
+///         move || Motions([Motion::new(target), Motion::new(target)]),
 ///         |Motions([position, opacity]): &Motions<2>, _| {
 ///             column![
 ///                 progress_bar(0.0..=1.0, position.value()),
@@ -343,8 +340,7 @@ pub struct Motions<const N: usize>(pub [Motion; N]);
 
 impl<const N: usize> Motions<N> {
     pub fn new(target: [f32; N]) -> Self {
-        let instant = Instant::now();
-        Self(target.map(|x| Motion::new(x, instant)))
+        Self(target.map(Motion::new))
     }
 }
 
@@ -493,7 +489,7 @@ mod tests {
     #[test]
     fn reversal_preserves_position_and_velocity() {
         let now = Instant::now();
-        let mut motion = Motion::new(0.0, now);
+        let mut motion = Motion::new(0.0);
         motion.retarget(1.0, now);
         let halfway = now + Duration::from_millis(70);
         motion.advance(halfway);
@@ -510,12 +506,95 @@ mod tests {
         assert!(!motion.is_animating());
     }
 
+    /// Drive a fresh motion to 1.0 with frames at `base + offsets`, returning
+    /// `(value, velocity)` after each frame.
+    fn drive(base: Instant, offsets_ms: &[u64]) -> Vec<(f32, f32)> {
+        let mut motion = Motion::new(0.0);
+        offsets_ms
+            .iter()
+            .map(|&ms| {
+                motion.go((1.0, presets::gentle()), base + Duration::from_millis(ms));
+                (motion.value(), motion.velocity())
+            })
+            .collect()
+    }
+
+    #[test]
+    fn the_first_timestamp_starts_the_clock_without_elapsing_time() {
+        let now = Instant::now();
+        let mut motion = Motion::new(0.0);
+        motion.retarget(1.0, now);
+        motion.advance(now);
+        assert_eq!(motion.value(), 0.0);
+        assert_eq!(motion.velocity(), 0.0);
+        assert!(motion.is_animating());
+
+        motion.advance(now + Duration::from_millis(16));
+        assert!(motion.value() > 0.0);
+    }
+
+    #[test]
+    fn only_elapsed_time_between_frames_matters_not_the_wall_clock() {
+        // Frame timestamps come from the event loop, not from when the motion
+        // was built. Identical frame spacing must give identical trajectories,
+        // whatever the absolute timestamps.
+        let offsets = [0, 16, 33, 50, 120, 400];
+        let base = Instant::now();
+        let expected = drive(base, &offsets);
+        assert_eq!(drive(base + Duration::from_secs(3600), &offsets), expected);
+        assert!(expected[1].0 > 0.0, "the second frame moves");
+    }
+
+    #[test]
+    fn idle_time_before_the_first_change_does_not_jump_the_animation() {
+        let now = Instant::now();
+        let later = now + Duration::from_secs(10);
+        let config = presets::gentle();
+
+        // Mounted and seen by a frame, then left at rest for ten seconds.
+        let mut idle = Motion::new(0.0);
+        idle.go((0.0, config), now);
+        idle.go((1.0, config), later);
+        assert_eq!(idle.value(), 0.0, "retargeting does not skip ahead");
+
+        let mut fresh = Motion::new(0.0);
+        fresh.go((1.0, config), later);
+        let next = later + Duration::from_millis(16);
+        idle.go((1.0, config), next);
+        fresh.go((1.0, config), next);
+        assert_eq!(idle.value(), fresh.value());
+        assert_eq!(idle.velocity(), fresh.velocity());
+    }
+
+    #[test]
+    fn stale_timestamps_never_move_the_clock_backwards() {
+        let now = Instant::now();
+        let at = |ms: u64| now + Duration::from_millis(ms);
+        let mut motion = Motion::new(0.0);
+        let mut reference = Motion::new(0.0);
+        for m in [&mut motion, &mut reference] {
+            m.retarget(1.0, now);
+            m.advance(at(32));
+        }
+
+        motion.advance(at(16));
+        motion.advance(now);
+        assert_eq!(motion.value(), reference.value());
+        assert_eq!(motion.velocity(), reference.velocity());
+
+        // Time resumes from the newest timestamp, not the stale one.
+        motion.advance(at(48));
+        reference.advance(at(48));
+        assert_eq!(motion.value(), reference.value());
+        assert_eq!(motion.velocity(), reference.velocity());
+    }
+
     #[test]
     fn transition_values_change_config_without_losing_position_or_velocity() {
         let now = Instant::now();
         let later = now + Duration::from_millis(60);
-        let mut gentle = Motion::new(0.0, now);
-        let mut changed = Motion::new(0.0, now);
+        let mut gentle = Motion::new(0.0);
+        let mut changed = Motion::new(0.0);
         for motion in [&mut gentle, &mut changed] {
             motion.go((1.0, presets::gentle()), now);
             motion.go((1.0, presets::gentle()), later);
@@ -540,7 +619,7 @@ mod tests {
     fn quick_exit_snaps_to_zero_but_entry_keeps_its_overshoot() {
         let now = Instant::now();
         let quick = presets::quick();
-        let mut exit = EarlyExitMotion::new(Motion::new(0.0, now), 0.01);
+        let mut exit = EarlyExitMotion::new(Motion::new(0.0), 0.01);
         let frames =
             |start: Instant| (1..=60).map(move |frame| start + Duration::from_millis(frame * 16));
 

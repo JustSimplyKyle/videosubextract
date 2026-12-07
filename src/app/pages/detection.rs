@@ -61,7 +61,7 @@ use videosubextract::extraction::{self, OcrHandle, Request as ExtractionRequest,
 use videosubextract::native_video_sub_finder::NativeSearchParams;
 use videosubextract::ocr::OcrModel;
 use videosubextract::video_player::CropRect;
-use vse_ui::widget::Viewport;
+use vse_ui::widget::{AnimatedTextEditor, Viewport};
 use vse_ui::{self as cosmic, Composition, icon_button};
 
 use crate::app::*;
@@ -631,11 +631,7 @@ impl<'a> DetectedTextTable<'a> {
         widget::text_editor(content)
             .on_action(move |action| Message::SubtitleContentEdit { id, action })
             .height(Length::Fill)
-            .style(|theme, status| {
-                let mut style = widget::text_editor::default(theme, status);
-                style.border.width = 2.0;
-                style
-            })
+            .apply(AnimatedTextEditor::from)
     }
     fn delete(id: DetectedTextId) -> impl Widget<Message> {
         widget::button(icon_button!("edit-delete-symbolic"))
@@ -734,11 +730,12 @@ impl<'a> DetectionView<'a> {
                 .style(cosmic::theme::text::accent)
         };
 
-        let progress_bar = widget::progress_bar(
+        let progress_bar = widget::smooth_progress_bar(
             0.0..=1.0,
             self.model.current_timestamp.as_secs_f32() / self.video_duration.as_secs_f32(),
         )
-        .length(Length::Fill);
+        .length(Length::Fill)
+        .build();
 
         widget::row!(status_text, progress_bar)
             .spacing(cosmic::theme::spacing().space_s)

@@ -546,7 +546,10 @@ mod tests {
                     .iter()
                     .map(|params| scope.spawn(move || summarize(params)))
                     .collect();
-                handles.into_iter().map(|handle| handle.join().unwrap()).collect()
+                handles
+                    .into_iter()
+                    .map(|handle| handle.join().unwrap())
+                    .collect()
             });
             assert_eq!(actual, expected);
         }

@@ -13,7 +13,6 @@ use crate::{
     motion::{EarlyExitMotion, Motion, SpringConfig, presets},
 };
 use iced::advanced::{Widget, renderer};
-use iced::time::Instant;
 use iced::widget::{Space, Widget as _, container, float, opaque};
 use iced::{Color, Element, Fill, Theme, Vector};
 
@@ -79,7 +78,7 @@ where
 
         iced::widget::transition(
             (if open { 1.0 } else { 0.0 }, config),
-            || EarlyExitMotion::new(Motion::new(0.0, Instant::now()), EXIT_THRESHOLD),
+            || EarlyExitMotion::new(Motion::new(0.0), EXIT_THRESHOLD),
             move |exit: &EarlyExitMotion, _| -> Element<'a, Message, Theme, Renderer> {
                 if open || exit.is_present() {
                     present(content(), exit.motion().value(), open).boxed()
@@ -118,7 +117,11 @@ fn present<'a, Message: 'a, Renderer: renderer::Renderer + 'a>(
 mod tests {
     use super::*;
     use iced::widget::{button, column, container, stack, text_input};
-    use iced::{Event, time::Duration, window};
+    use iced::{
+        Event,
+        time::{Duration, Instant},
+        window,
+    };
     use iced_test::{Simulator, selector};
 
     #[derive(Debug, Clone, PartialEq)]

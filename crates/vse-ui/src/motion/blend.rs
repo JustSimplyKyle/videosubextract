@@ -39,12 +39,12 @@ pub struct Blend<Style> {
 
 impl<Value: Mix> Blend<Value> {
     /// Mount at the supplied style, already settled.
-    pub fn new(style: Value, now: Instant, config: SpringConfig) -> Self {
+    pub fn new(style: Value, config: SpringConfig) -> Self {
         Self {
             from: style.clone(),
             to: style,
             destination: Endpoint::To,
-            progress: Motion::new_with_config(1.0, now, config),
+            progress: Motion::new_with_config(1.0, config),
             config,
         }
     }
@@ -73,7 +73,7 @@ impl<Value: Mix> Blend<Value> {
             self.from = self.current();
             self.to = target;
             self.destination = Endpoint::To;
-            self.progress = Motion::new_with_config(0.0, now, self.config);
+            self.progress = Motion::new_with_config(0.0, self.config);
             self.progress.retarget(1.0, now);
         }
     }
@@ -146,7 +146,7 @@ impl<Value: Mix> AnimationState<Value> {
     pub fn resolve(&mut self, target: Value, now: Instant) -> Value {
         match &mut self.appearance {
             Some(appearance) => appearance.retarget(target, now),
-            None => self.appearance = Some(Blend::new(target, now, self.config)),
+            None => self.appearance = Some(Blend::new(target, self.config)),
         }
         self.appearance.as_ref().unwrap().current()
     }
@@ -246,7 +246,7 @@ mod tests {
         let now = Instant::now();
         let from = NamedStyle::new(0.0, "off");
         let to = NamedStyle::new(1.0, "on");
-        let mut appearance = Blend::new(from.clone(), now, presets::snappy());
+        let mut appearance = Blend::new(from.clone(), presets::snappy());
         appearance.retarget(to, now);
         let later = now + Duration::from_millis(40);
         appearance.advance(later);

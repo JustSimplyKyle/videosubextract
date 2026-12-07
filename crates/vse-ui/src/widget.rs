@@ -18,6 +18,20 @@ pub use animate::{Animatable, Animate, Animated, animate};
 pub mod dropdown;
 pub use dropdown::AnimatedDropdown;
 
+pub mod text_input;
+pub use text_input::{AnimatedTextEditor, AnimatedTextInput};
+
+pub mod slider;
+pub use slider::AnimatedSlider;
+
+pub mod scrollable;
+pub use scrollable::AnimatedScrollable;
+
+pub mod progress_bar;
+pub use progress_bar::{SmoothProgressBar, smooth_progress_bar};
+
+pub mod tooltip;
+
 pub mod adaptive;
 pub use adaptive::{Breakpoint, Viewport, adaptive};
 
@@ -65,23 +79,6 @@ pub fn text_input<'a, Message: Clone>(
     value: impl iced::widget::text::IntoFragment<'a>,
 ) -> iced::widget::TextInput<'a, Message, crate::Theme> {
     iced::widget::text_input(placeholder, value).style(crate::theme::text_input::standard)
-}
-
-/// COSMIC tooltip defaults, adapted from libcosmic's widget helper.
-pub mod tooltip {
-    use iced::widget::Container;
-
-    pub use iced::widget::tooltip::Position;
-    pub type Tooltip<'a, W, V> =
-        iced::widget::Tooltip<'a, W, Container<'a, V, crate::Theme>, crate::Theme>;
-
-    /// Fit tooltip contents automatically and keep the popup inside the viewport.
-    pub fn tooltip<'a, W, V>(content: W, tooltip: V, position: Position) -> Tooltip<'a, W, V> {
-        let tooltip = crate::widget::container(tooltip).padding(crate::theme::spacing().space_xxs);
-        Tooltip::new(content, tooltip, position)
-            .style(crate::theme::container::tooltip)
-            .gap(1)
-    }
 }
 
 pub fn dropdown<'a, Message: Clone + 'a>(

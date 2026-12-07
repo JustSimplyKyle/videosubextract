@@ -635,7 +635,8 @@ impl Model {
             widget::segmented_control::horizontal(&self.formats).on_activate(Message::SelectFormat);
         let filename = widget::text_input("subtitles", &self.filename)
             .on_input(Message::FilenameChanged)
-            .width(Length::Fixed(220.0));
+            .width(Length::Fixed(220.0))
+            .apply(widget::AnimatedTextInput::from);
         let conversion_labels = OPENCC_MODES
             .iter()
             .map(|(_, label)| *label)
