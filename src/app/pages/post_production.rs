@@ -8,10 +8,10 @@ use iced::futures::SinkExt;
 use iced::{Alignment, Length, Subscription, Task};
 use rfd::AsyncFileDialog;
 use std::{fmt::Write, path::PathBuf, sync::Arc, time::Duration};
-use videosubextract::config::{ChapterParams, Config, ExtractionTarget};
-use videosubextract::extraction::chapter_writer::{ChapterLocations, EmbedWriter};
-use videosubextract::extraction::chapters::{ChapterOptions, runs_to_chapters};
-use videosubextract::fl;
+use vse_core::config::{ChapterParams, Config, ExtractionTarget};
+use vse_core::extraction::chapter_writer::{ChapterLocations, EmbedWriter};
+use vse_core::extraction::chapters::{ChapterOptions, runs_to_chapters};
+use vse_core::fl;
 use vse_ui::Widget;
 use vse_ui::{
     self as cosmic, Composition,
@@ -902,7 +902,7 @@ mod tests {
     use iced::futures::StreamExt;
     use image::RgbaImage;
     use smol::block_on;
-    use videosubextract::extraction::Subtitle;
+    use vse_core::extraction::Subtitle;
 
     fn source_with_text(text: &str) -> detection::Model {
         let mut source = detection::Model::default();

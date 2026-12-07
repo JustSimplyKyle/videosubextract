@@ -4,10 +4,10 @@ use futures::StreamExt;
 use indicatif::{ProgressBar, ProgressStyle};
 use std::path::PathBuf;
 use std::str::FromStr;
-use videosubextract::config::Config;
-use videosubextract::extraction::{self, Event, OcrHandle, Request, Subtitle};
-use videosubextract::fl;
-use videosubextract::video_player::CropRect;
+use vse_core::config::Config;
+use vse_core::extraction::{self, Event, OcrHandle, Request, Subtitle};
+use vse_core::fl;
+use vse_core::video_player::CropRect;
 
 #[derive(Debug, Parser)]
 #[command(version, about)]

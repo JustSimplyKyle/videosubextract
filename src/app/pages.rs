@@ -8,8 +8,8 @@ use std::sync::Arc;
 
 use iced::alignment::Vertical;
 use iced::{Length, Subscription};
-use videosubextract::config::{Config, ExtractionTarget};
-use videosubextract::fl;
+use vse_core::config::{Config, ExtractionTarget};
+use vse_core::fl;
 use vse_ui::Widget;
 use vse_ui::{Composition, theme, widget};
 

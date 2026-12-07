@@ -10,8 +10,8 @@
 use crate::app::{Length, Outcome, Subscription, Widget};
 use eyre::WrapErr;
 use iced::theme::Mode;
-use videosubextract::config::{Appearance, Config, Language};
-use videosubextract::{fl, i18n};
+use vse_core::config::{Appearance, Config, Language};
+use vse_core::{fl, i18n};
 use vse_ui::widget::{self, AnimatedDropdown};
 use vse_ui::{Apply, Composition};
 

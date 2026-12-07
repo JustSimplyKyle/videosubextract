@@ -12,8 +12,8 @@ use std::{
     sync::atomic::{AtomicU64, Ordering},
     time::{Duration, Instant},
 };
-use videosubextract::fl;
-use videosubextract::video_player::{self, DecoderInfo, VideoDecoder};
+use vse_core::fl;
+use vse_core::video_player::{self, DecoderInfo, VideoDecoder};
 use vse_ui::Widget;
 use vse_ui::{self as cosmic, Composition, icon_button, widget};
 
@@ -87,7 +87,7 @@ impl Player {
         let decoder = VideoDecoder::new(
             input,
             None,
-            videosubextract::config::ProcessingResolution::None,
+            vse_core::config::ProcessingResolution::None,
             None,
         )?;
         let info = decoder.info();

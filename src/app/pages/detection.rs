@@ -54,13 +54,13 @@ use iced::futures::StreamExt;
 use iced::widget::operation::Animation;
 use image::RgbaImage;
 use indexmap::IndexMap;
-use videosubextract::config::{
+use vse_core::config::{
     ChapterParams, ExtractionTarget, ProcessingResolution, SubtitleDetector,
 };
-use videosubextract::extraction::{self, OcrHandle, Request as ExtractionRequest, Subtitle};
-use videosubextract::native_video_sub_finder::NativeSearchParams;
-use videosubextract::ocr::OcrModel;
-use videosubextract::video_player::CropRect;
+use vse_core::extraction::{self, OcrHandle, Request as ExtractionRequest, Subtitle};
+use vse_core::native_video_sub_finder::NativeSearchParams;
+use vse_core::ocr::OcrModel;
+use vse_core::video_player::CropRect;
 use vse_ui::widget::{AnimatedTextEditor, Viewport};
 use vse_ui::{self as cosmic, Composition, icon_button};
 

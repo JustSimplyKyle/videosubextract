@@ -2,11 +2,11 @@ use crate::{app::Outcome, apply_traits::ApplyConditional};
 use iced::Color;
 use iced::font::Weight;
 use std::sync::LazyLock;
-use videosubextract::config::{
+use vse_core::config::{
     ChapterParams, Config, ExtractionTarget, ProcessingResolution, SubtitleDetector,
 };
-use videosubextract::native_video_sub_finder::NativeSearchParams;
-use videosubextract::ocr::OcrModel;
+use vse_core::native_video_sub_finder::NativeSearchParams;
+use vse_core::ocr::OcrModel;
 use vse_ui::theme::WithRadius;
 use vse_ui::widget::{AnimatedDropdown, Breakpoint};
 use vse_ui::{Composition, icon_button};

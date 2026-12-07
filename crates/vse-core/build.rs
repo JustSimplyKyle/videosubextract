@@ -1,7 +1,7 @@
 use std::{env, path::PathBuf};
 
 fn main() {
-    let source = PathBuf::from("third_party/videosubfinder-src/Components/Headless");
+    let source = PathBuf::from("../../third_party/videosubfinder-src/Components/Headless");
     assert!(
         source.join("CMakeLists.txt").is_file(),
         "VideoSubFinder submodule is missing; run `git submodule update --init --recursive`"

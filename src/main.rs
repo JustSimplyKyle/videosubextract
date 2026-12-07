@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
 
-use videosubextract::{i18n, native_video_sub_finder};
+use vse_core::{i18n, native_video_sub_finder};
 
 mod app;
 pub mod apply_traits;

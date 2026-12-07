@@ -4,4 +4,4 @@ publisher = "justsimplykyle"
 
 [application]
 default_platform = "linux"
-asset_dir = "models"
+asset_dir = "crates/vse-core/models"

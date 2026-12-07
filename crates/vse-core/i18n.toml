@@ -1,0 +1,7 @@
+fallback_language = "en"
+
+[fluent]
+# The translations are shared with the app, at the repository root.
+assets_dir = "../../i18n"
+# Keep loading `videosubextract.ftl` rather than one named after this crate.
+domain = "videosubextract"
