@@ -2,6 +2,7 @@
 
 pub mod pages;
 pub mod selection_canvas;
+pub mod settings;
 pub mod toast;
 pub mod video_player_widget;
 
@@ -13,11 +14,10 @@ use futures::SinkExt;
 pub(crate) use iced::{Alignment, Length, Subscription, Task};
 use std::sync::LazyLock;
 use std::{sync::Arc, time::Duration};
-use videosubextract::config::{Config, Language};
+use videosubextract::config::Config;
 use videosubextract::{fl, i18n};
 pub(crate) use vse_ui::Widget;
 pub(crate) use vse_ui::widget;
-use vse_ui::widget::AnimatedDropdown;
 pub(crate) use vse_ui::widget::icon;
 use vse_ui::{Apply, Composition, icon_button, shell, theme};
 
@@ -46,6 +46,7 @@ pub struct AppModel {
     toasts: toast::Toasts,
     config_handler: Arc<cosmic_config::Config>,
     config: Config,
+    settings: settings::Model,
     errors: Vec<Arc<eyre::Report>>,
 }
 
@@ -57,7 +58,7 @@ pub enum Message {
     ToggleNavigation,
     PushToast(String),
     CloseToast(toast::ToastId),
-    SetLanguage(Language),
+    Settings(settings::Message),
     ErrorReported(Arc<eyre::Report>),
 }
 
@@ -81,28 +82,6 @@ impl AppModel {
             Outcome::Event(event) => on_event(self, event),
             Outcome::Error(error) => Task::done(Message::ErrorReported(Arc::new(error))),
         }
-    }
-
-    fn settings_view(&self) -> impl Widget<Message> + '_ {
-        let selected_language = Language::ALL
-            .iter()
-            .position(|value| value == &self.config.language);
-
-        widget::scrollable(widget::settings::view_column(vec![
-            widget::settings::section()
-                .title(fl!("internationalization"))
-                .add(widget::settings::item(
-                    fl!("language"),
-                    widget::dropdown(Language::labels(), selected_language, |index| {
-                        Message::SetLanguage(Language::ALL[index])
-                    })
-                    .apply(AnimatedDropdown::from),
-                ))
-                .build()
-                .boxed(),
-        ]))
-        .height(Length::Fill)
-        .apply(widget::AnimatedScrollable::from)
     }
 
     fn error_view(&self) -> impl Widget<Message> + '_ {
@@ -143,9 +122,10 @@ impl AppModel {
                 toasts: toast::Toasts::default(),
                 config_handler: Arc::new(config_handler),
                 config,
+                settings: settings::Model::default(),
                 errors: Vec::new(),
             },
-            Task::none(),
+            settings::Model::load_system_mode().map(Message::Settings),
         )
     }
 
@@ -154,7 +134,7 @@ impl AppModel {
     }
 
     pub fn theme(&self) -> vse_ui::Theme {
-        vse_ui::Theme::dark()
+        self.settings.theme(&self.config)
     }
 
     pub fn subscription(&self) -> Subscription<Message> {
@@ -163,6 +143,7 @@ impl AppModel {
                 .subscription(&self.config_handler)
                 .map(Message::Pages),
             Self::monitor_warning_channel(),
+            self.settings.subscription(()).map(Message::Settings),
         ])
     }
 
@@ -216,10 +197,16 @@ impl AppModel {
                 self.toasts.close(id);
                 Task::none()
             }
-            Message::SetLanguage(value) => {
-                let _ = i18n::select(value.code());
-                let _ = self.config.set_language(&self.config_handler, value);
-                Task::none()
+            Message::Settings(message) => {
+                let outcome = self.settings.update(
+                    message,
+                    settings::UpdateContext {
+                        config: &mut self.config,
+                        handler: &self.config_handler,
+                    },
+                );
+                // Settings never ask anything of the root beyond `Run` and `Error`.
+                self.handle_outcome(outcome, Message::Settings, |_, never| match never {})
             }
             Message::ErrorReported(error) => {
                 self.errors.push(error);
@@ -246,7 +233,13 @@ impl AppModel {
         };
         let dialog = widget::dialog(self.dialog_open, || {
             let (title, content) = match self.dialog_page {
-                DialogPage::Settings => (fl!("settings"), self.settings_view().boxed()),
+                DialogPage::Settings => (
+                    fl!("settings"),
+                    self.settings
+                        .view(&self.config)
+                        .map(Message::Settings)
+                        .boxed(),
+                ),
                 DialogPage::PrepareSettings => (
                     fl!("settings"),
                     self.pages

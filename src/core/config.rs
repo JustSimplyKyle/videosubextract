@@ -29,6 +29,28 @@ impl Language {
     }
 }
 
+/// Which palette the interface uses.
+#[derive(Debug, Default, Clone, Copy, Deserialize, Eq, Hash, PartialEq, Serialize)]
+pub enum Appearance {
+    /// Follow the system's light or dark preference.
+    #[default]
+    System,
+    Dark,
+    Light,
+}
+
+impl Appearance {
+    pub const ALL: [Self; 3] = [Self::System, Self::Dark, Self::Light];
+
+    pub fn labels() -> Vec<String> {
+        vec![
+            fl!("appearance-system"),
+            fl!("appearance-dark"),
+            fl!("appearance-light"),
+        ]
+    }
+}
+
 #[derive(Debug, Default, Clone, Copy, Deserialize, Eq, Hash, PartialEq, Serialize)]
 pub enum ProcessingResolution {
     Hd720,
@@ -126,6 +148,7 @@ impl ChapterParams {
 #[version = 7]
 pub struct Config {
     pub language: Language,
+    pub appearance: Appearance,
     pub ocr_model: OcrModel,
     pub custom_ocrs: Vec<ocr::plugin_loader::DynamicLibrary>,
     pub subtitle_detector: SubtitleDetector,
@@ -140,6 +163,7 @@ impl Default for Config {
     fn default() -> Self {
         Self {
             language: Language::default(),
+            appearance: Appearance::default(),
             ocr_model: OcrModel::default(),
             custom_ocrs: Vec::new(),
             subtitle_detector: SubtitleDetector::default(),
