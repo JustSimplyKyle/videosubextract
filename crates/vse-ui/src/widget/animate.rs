@@ -934,6 +934,7 @@ mod tests {
         frame(&mut control, &mut tree, now, mouse::Cursor::Unavailable);
         let active = crate::theme::pick_list::standard(&Theme::dark(), Status::Active);
         let hovered = crate::theme::pick_list::standard(&Theme::dark(), Status::Hovered);
+        // A hovered dropdown's border takes the accent.
         assert_ne!(active.border.color, hovered.border.color);
         frame(&mut control, &mut tree, now, inside());
         frame(

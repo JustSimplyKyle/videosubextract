@@ -149,13 +149,14 @@ fn track<'a, Message: 'a, Renderer: renderer::Renderer + 'a>(
     interactive: bool,
     hint: Option<Element<'a, Message, Theme, Renderer>>,
 ) -> impl Widget<Message, Theme, Renderer> + 'a {
-    let alpha = if interactive { 1.0 } else { 0.45 };
+    // libcosmic dims a disabled toggler to half opacity.
+    let alpha = if interactive { 1.0 } else { 0.5 };
 
     let knob = container(Space::new())
         .width(size.thumb_size())
         .height(size.thumb_size())
-        .style(move |_| container::Style {
-            background: Some(Color::WHITE.scale_alpha(alpha).into()),
+        .style(move |theme: &Theme| container::Style {
+            background: Some(crate::theme::toggler::knob(theme).scale_alpha(alpha).into()),
             border: Border {
                 radius: (size.thumb_size() / 2.0).into(),
                 ..Border::default()

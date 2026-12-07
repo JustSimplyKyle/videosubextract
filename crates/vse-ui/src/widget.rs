@@ -102,6 +102,20 @@ where
     iced::widget::scrollable(content).spacing(crate::theme::spacing().space_xs)
 }
 
+/// Creates a slider at libcosmic's height, which fits its 26 px handle.
+/// Iced's default height of 16 px would let the handle spill outside.
+pub fn slider<'a, T, Message>(
+    range: std::ops::RangeInclusive<T>,
+    value: T,
+    on_change: impl Fn(T) -> Message + 'a,
+) -> Slider<'a, T, Message>
+where
+    T: Copy + PartialOrd,
+    Message: Clone,
+{
+    iced::widget::slider(range, value, on_change).height(26)
+}
+
 /// Creates a text input using the COSMIC settings-control appearance.
 pub fn text_input<'a, Message: Clone>(
     placeholder: impl iced::widget::text::IntoFragment<'a>,

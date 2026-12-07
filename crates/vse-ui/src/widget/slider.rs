@@ -69,13 +69,13 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_handle_grows_toward_its_hovered_radius() {
+    fn the_hover_ring_fades_in_around_a_fixed_handle() {
         let theme = Theme::dark();
         let active = crate::theme::slider::standard(&theme, Status::Active);
         let hovered = crate::theme::slider::standard(&theme, Status::Hovered);
-        let HandleShape::Circle { radius } = active.mix(&hovered, 0.5).handle.shape else {
-            panic!("the COSMIC handle is a circle");
-        };
-        assert_eq!(radius, 8.0);
+        let halfway = active.mix(&hovered, 0.5).handle;
+        assert_eq!(halfway.shape, HandleShape::Circle { radius: 13.0 });
+        assert!(halfway.border_color.a > 0.0);
+        assert!(halfway.border_color.a < hovered.handle.border_color.a);
     }
 }

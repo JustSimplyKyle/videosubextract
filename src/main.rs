@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: MPL-2.0
 
+use videosubextract::{i18n, native_video_sub_finder};
+
 mod app;
 pub mod apply_traits;
 mod cli;
-
-use videosubextract::{i18n, native_video_sub_finder};
 
 fn main() -> eyre::Result<()> {
     use clap::Parser;

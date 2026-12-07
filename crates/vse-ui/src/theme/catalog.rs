@@ -51,9 +51,9 @@ impl Base for Theme {
 }
 
 impl Theme {
-    /// Selected text: the accent, translucent so the text stays readable.
+    /// Selected text, filled with the accent as in libcosmic.
     fn selection_color(&self) -> Color {
-        color(self.cosmic().accent.base).scale_alpha(0.4)
+        color(self.cosmic().accent.base)
     }
 }
 
@@ -106,7 +106,11 @@ macro_rules! catalog {
 }
 
 catalog!(button, super::button::standard, status);
-catalog!(container, |_: &Theme| container::Style::default());
+// libcosmic's transparent container: no background, the surface's text color.
+catalog!(container, |theme: &Theme| container::Style {
+    text_color: Some(color(theme.current_container().component.on)),
+    ..container::Style::default()
+});
 catalog!(text_input, super::text_input::standard, status);
 catalog!(text_editor, super::text_editor::standard, status);
 catalog!(scrollable, super::scrollable::standard, status);

@@ -166,6 +166,17 @@ pub fn color(value: Srgba) -> Color {
 pub fn icon_color() -> Color {
     color(COSMIC.icon_button.on)
 }
+/// `value` with its alpha replaced, like palette's `with_alpha`.
+fn with_alpha(mut value: Srgba, alpha: f32) -> Srgba {
+    value.alpha = alpha;
+    value
+}
+
+/// `top` composited over `bottom`, as libcosmic tints hovered controls.
+fn over(top: Srgba, bottom: Srgba) -> Color {
+    color(cosmic_theme::composite::over(top, bottom))
+}
+
 fn radius(value: [f32; 4]) -> ::iced::border::Radius {
     ::iced::border::Radius {
         top_left: value[0],
@@ -184,7 +195,10 @@ fn button_style(
         Status::Active => (component.base, component.on),
         Status::Hovered => (component.hover, component.on),
         Status::Pressed => (component.pressed, component.on),
-        Status::Disabled => (component.disabled, component.on_disabled),
+        Status::Disabled => (
+            with_alpha(component.base, component.base.alpha * 0.5),
+            component.on_disabled,
+        ),
     };
     Style {
         background: Some(Background::Color(color(background))),
@@ -269,6 +283,12 @@ pub mod button {
     }
 }
 
+/// A segment of libcosmic's segmented control. The control's track, in the
+/// surface's component color, is drawn by
+/// [`segmented_control`](crate::widget::segmented_control); segments only tint
+/// the selected, hovered, or pressed one, and round the outer corners.
+/// A segment of a segmented control: a suggested button when selected, a
+/// standard one otherwise, rounded only on the control's outer corners.
 pub fn segmented_button(
     theme: &Theme,
     status: ::iced::widget::button::Status,
@@ -405,9 +425,11 @@ pub mod text {
         }
     }
 
-    pub fn settings_label(theme: &Theme) -> ::iced::widget::text::Style {
+    /// A settings row's description. libcosmic draws it as a caption in
+    /// the default text color; only its size sets it apart.
+    pub fn settings_label(_: &Theme) -> ::iced::widget::text::Style {
         ::iced::widget::text::Style {
-            color: Some(color(theme.cosmic().palette.neutral_8)),
+            color: None,
             selection: None,
         }
     }
@@ -439,9 +461,10 @@ pub mod rule {
 pub mod text_input {
     use super::*;
 
-    /// libcosmic's text input: a translucent tint of the surface beneath,
-    /// a divider border that brightens on hover and takes the accent on
-    /// focus, and half opacity when disabled.
+    /// A text field: a translucent tint of the surface beneath, so it reads
+    /// as recessed on any surface, and a 2 px divider border that takes the
+    /// accent on hover and focus. Disabled fields look active, as in
+    /// libcosmic.
     pub fn standard(
         theme: &Theme,
         status: ::iced::widget::text_input::Status,
@@ -450,39 +473,31 @@ pub mod text_input {
 
         let cosmic = theme.cosmic();
         let surface = theme.current_container();
-        let value = color(cosmic.palette.neutral_9);
-        let border_color = match status {
-            Status::Active | Status::Disabled => color(surface.component.divider),
-            Status::Hovered => color(surface.on),
-            Status::Focused { .. } => color(cosmic.accent.base),
+        let background = Color {
+            a: 0.25,
+            ..color(surface.small_widget)
         };
-        let style = Style {
-            background: Background::Color(Color {
-                a: 0.25,
-                ..color(surface.small_widget)
-            }),
+        let on = color(surface.on);
+        // The text color 70% of the way from the fill, kept opaque.
+        let placeholder = Color {
+            r: (on.r - background.r).mul_add(0.7, background.r),
+            g: (on.g - background.g).mul_add(0.7, background.g),
+            b: (on.b - background.b).mul_add(0.7, background.b),
+            a: 1.0,
+        };
+        Style {
+            background: Background::Color(background),
             border: Border {
                 radius: radius(cosmic.corner_radii.radius_s),
-                width: 1.0,
-                color: border_color,
-            },
-            placeholder: value.scale_alpha(0.7),
-            value,
-            selection: color(cosmic.accent.base),
-        };
-        if status == Status::Disabled {
-            Style {
-                background: style.background.scale_alpha(0.5),
-                border: Border {
-                    color: style.border.color.scale_alpha(0.5),
-                    ..style.border
+                width: 2.0,
+                color: match status {
+                    Status::Active | Status::Disabled => color(surface.component.divider),
+                    Status::Hovered | Status::Focused { .. } => color(cosmic.accent.base),
                 },
-                placeholder: style.placeholder.scale_alpha(0.5),
-                value: style.value.scale_alpha(0.5),
-                ..style
-            }
-        } else {
-            style
+            },
+            placeholder,
+            value: on,
+            selection: color(cosmic.accent_color()),
         }
     }
 }
@@ -519,36 +534,39 @@ pub mod text_editor {
 pub mod slider {
     use super::*;
 
-    /// An accent rail with a handle that grows while hovered or dragged.
+    /// libcosmic's slider: an accent rail on a neutral one, and a round
+    /// accent handle that gains a translucent ring on hover and drag.
     pub fn standard(
         theme: &Theme,
         status: ::iced::widget::slider::Status,
     ) -> ::iced::widget::slider::Style {
         use ::iced::widget::slider::{Handle, HandleShape, Rail, Status, Style};
 
-        let field = &theme.current_container().component;
-        let (radius, handle) = match status {
-            Status::Active => (7.0, theme.cosmic().accent.base),
-            Status::Hovered => (9.0, theme.cosmic().accent.hover),
-            Status::Dragged => (9.0, theme.cosmic().accent.pressed),
+        let cosmic = theme.cosmic();
+        let ring = match status {
+            Status::Active => Color::TRANSPARENT,
+            Status::Hovered => color(with_alpha(cosmic.palette.neutral_10, 0.1)),
+            Status::Dragged => color(with_alpha(cosmic.palette.neutral_10, 0.2)),
         };
         Style {
             rail: Rail {
                 backgrounds: (
-                    Background::Color(color(theme.cosmic().accent.base)),
-                    Background::Color(color(field.divider)),
+                    Background::Color(color(cosmic.accent.base)),
+                    Background::Color(color(cosmic.palette.neutral_6)),
                 ),
                 width: 4.0,
                 border: Border {
-                    radius: 2.0.into(),
+                    radius: radius(cosmic.corner_radii.radius_xs),
                     ..Border::default()
                 },
             },
+            // libcosmic's 26 px square with `radius_m` (16 px) corners is a
+            // circle.
             handle: Handle {
-                shape: HandleShape::Circle { radius },
-                background: Background::Color(color(handle)),
-                border_width: 0.0,
-                border_color: Color::TRANSPARENT,
+                shape: HandleShape::Circle { radius: 13.0 },
+                background: Background::Color(color(cosmic.accent.base)),
+                border_width: 3.0,
+                border_color: ring,
             },
         }
     }
@@ -557,73 +575,47 @@ pub mod slider {
 pub mod scrollable {
     use super::*;
 
-    /// Scrollers that stay faint until the pointer enters the scrollable,
-    /// then strengthen over a scrollbar and take the accent while dragged.
+    /// libcosmic's permanent scrollbars: a translucent rail in the surface's
+    /// small-widget color with a neutral scroller, the same in every state.
     pub fn standard(
         theme: &Theme,
-        status: ::iced::widget::scrollable::Status,
+        _: ::iced::widget::scrollable::Status,
     ) -> ::iced::widget::scrollable::Style {
-        use ::iced::widget::scrollable::{AutoScroll, Rail, Scroller, Status, Style};
+        use ::iced::widget::scrollable::{AutoScroll, Rail, Scroller, Style};
 
-        let neutral = color(theme.cosmic().palette.neutral_6);
-        // (pointer over the scrollable, over this bar, dragging this bar)
-        let (over, vertical, horizontal) = match status {
-            Status::Active { .. } => (false, (false, false), (false, false)),
-            Status::Hovered {
-                is_vertical_scrollbar_hovered,
-                is_horizontal_scrollbar_hovered,
-                ..
-            } => (
-                true,
-                (is_vertical_scrollbar_hovered, false),
-                (is_horizontal_scrollbar_hovered, false),
-            ),
-            Status::Dragged {
-                is_vertical_scrollbar_dragged,
-                is_horizontal_scrollbar_dragged,
-                ..
-            } => (
-                true,
-                (false, is_vertical_scrollbar_dragged),
-                (false, is_horizontal_scrollbar_dragged),
-            ),
+        let cosmic = theme.cosmic();
+        let corners = Border {
+            radius: radius(cosmic.corner_radii.radius_s),
+            ..Border::default()
         };
-        let rail = |(hovered, dragged): (bool, bool)| {
-            let scroller = if dragged {
-                color(theme.cosmic().accent.base)
-            } else if hovered {
-                neutral
-            } else if over {
-                neutral.scale_alpha(0.7)
-            } else {
-                neutral.scale_alpha(0.3)
-            };
-            Rail {
-                background: None,
-                border: Border::default(),
-                scroller: Scroller {
-                    background: Background::Color(scroller),
-                    border: Border {
-                        radius: 4.0.into(),
-                        ..Border::default()
+        let rail = Rail {
+            background: Some(Background::Color(color(with_alpha(
+                theme.current_container().small_widget,
+                0.7,
+            )))),
+            border: corners,
+            scroller: Scroller {
+                background: Background::Color(color(with_alpha(
+                    if cosmic.is_dark {
+                        cosmic.palette.neutral_6
+                    } else {
+                        cosmic.palette.neutral_5
                     },
-                },
-            }
+                    0.7,
+                ))),
+                border: corners,
+            },
         };
         Style {
             container: ::iced::widget::container::Style::default(),
-            vertical_rail: rail(vertical),
-            horizontal_rail: rail(horizontal),
+            vertical_rail: rail,
+            horizontal_rail: rail,
             gap: None,
             auto_scroll: AutoScroll {
-                background: Background::Color(color(theme.current_container().component.base)),
-                border: Border {
-                    radius: radius(theme.cosmic().corner_radii.radius_m),
-                    width: 1.0,
-                    color: color(theme.current_container().component.divider),
-                },
+                background: Background::Color(Color::TRANSPARENT),
+                border: Border::default(),
                 shadow: ::iced::Shadow::default(),
-                icon: color(theme.current_container().component.on),
+                icon: Color::TRANSPARENT,
             },
         }
     }
@@ -632,42 +624,38 @@ pub mod scrollable {
 pub mod pick_list {
     use super::*;
 
+    /// A dropdown outlined like a text field, so it keeps a defined place on
+    /// any surface: a translucent tint of the surface and a 2 px divider
+    /// border that takes the accent while hovered or open.
     pub fn standard(
         theme: &Theme,
         status: ::iced::widget::pick_list::Status,
     ) -> ::iced::widget::pick_list::Style {
         use ::iced::widget::pick_list::{Status, Style};
 
-        let field = &theme.current_container().component;
-        let active = Style {
-            text_color: color(field.on),
-            placeholder_color: color(theme.cosmic().palette.neutral_7),
-            handle_color: color(field.on),
-            background: Background::Color(color(theme.current_container().component.base)),
-            border: Border {
-                radius: radius(theme.cosmic().corner_radii.radius_s),
-                width: 1.0,
-                color: color(field.divider),
-            },
+        let cosmic = theme.cosmic();
+        let surface = theme.current_container();
+        let text = color(surface.on);
+        let text = if status == Status::Disabled {
+            text.scale_alpha(0.5)
+        } else {
+            text
         };
-
-        match status {
-            Status::Active => active,
-            Status::Hovered | Status::Opened { .. } => Style {
-                border: Border {
-                    color: color(theme.cosmic().accent.base),
-                    ..active.border
+        Style {
+            text_color: text,
+            placeholder_color: text.scale_alpha(0.7),
+            handle_color: text,
+            background: Background::Color(Color {
+                a: 0.25,
+                ..color(surface.small_widget)
+            }),
+            border: Border {
+                radius: radius(cosmic.corner_radii.radius_s),
+                width: 2.0,
+                color: match status {
+                    Status::Hovered | Status::Opened { .. } => color(cosmic.accent.base),
+                    Status::Active | Status::Disabled => color(surface.component.divider),
                 },
-                ..active
-            },
-            Status::Disabled => Style {
-                text_color: color(field.on_disabled),
-                background: Background::Color(color(field.disabled)),
-                border: Border {
-                    color: color(field.disabled_border),
-                    ..active.border
-                },
-                ..active
             },
         }
     }
@@ -677,64 +665,72 @@ pub mod toggler {
     use super::*;
 
     /// The track of an off switch, as libcosmic's toggler draws it: a fixed
-    /// neutral that stands out on any surface, unlike the surface's own
-    /// `small_widget` color, which nearly matches a card.
+    /// neutral that stands out on any surface.
     pub fn off_track(theme: &Theme) -> Color {
+        color(off_track_srgba(theme))
+    }
+
+    fn off_track_srgba(theme: &Theme) -> Srgba {
         let palette = &theme.cosmic().palette;
-        color(if theme.cosmic().is_dark {
+        if theme.cosmic().is_dark {
             palette.neutral_6
         } else {
             palette.neutral_5
-        })
+        }
     }
 
+    /// The knob of a switch: white, which reads on both the neutral and
+    /// the accent track.
+    pub fn knob(_: &Theme) -> Color {
+        Color::WHITE
+    }
+
+    /// A hovered track: the track with a faint wash of the strongest
+    /// neutral over it.
+    pub fn hovered_track(theme: &Theme, toggled: bool) -> Color {
+        let cosmic = theme.cosmic();
+        over(
+            with_alpha(cosmic.palette.neutral_10, 0.1),
+            if toggled {
+                cosmic.accent_color()
+            } else {
+                off_track_srgba(theme)
+            },
+        )
+    }
+
+    /// libcosmic's toggler.
     pub fn standard(
         theme: &Theme,
         status: ::iced::widget::toggler::Status,
     ) -> ::iced::widget::toggler::Style {
         use ::iced::widget::toggler::{Status, Style};
 
-        let (is_toggled, hovered, disabled) = match status {
+        let cosmic = theme.cosmic();
+        let (toggled, hovered, disabled) = match status {
             Status::Active { is_toggled } => (is_toggled, false, false),
             Status::Hovered { is_toggled } => (is_toggled, true, false),
             Status::Disabled { is_toggled } => (is_toggled, false, true),
         };
-        let surface = theme.current_container();
-        let component = if disabled {
-            &surface.component
-        } else if is_toggled {
-            &theme.cosmic().accent
+        let background = if hovered {
+            hovered_track(theme, toggled)
+        } else if toggled {
+            color(cosmic.accent.base)
         } else {
-            &surface.component
-        };
-        let background = if disabled {
-            color(surface.component.disabled)
-        } else if !is_toggled {
             off_track(theme)
-        } else if hovered {
-            color(component.hover)
-        } else {
-            color(component.base)
         };
-
+        let alpha = if disabled { 0.5 } else { 1.0 };
         Style {
-            background: Background::Color(background),
-            background_border_width: 1.0,
-            background_border_color: color(if disabled {
-                surface.component.disabled_border
-            } else {
-                component.border
-            }),
-            foreground: Background::Color(color(if disabled {
-                component.on_disabled
-            } else {
-                component.on
-            })),
+            background: Background::Color(background.scale_alpha(alpha)),
+            background_border_width: 0.0,
+            background_border_color: Color::TRANSPARENT,
+            foreground: Background::Color(knob(theme).scale_alpha(alpha)),
             foreground_border_width: 0.0,
             foreground_border_color: Color::TRANSPARENT,
             text_color: None,
-            border_radius: None,
-            padding_ratio: 0.15,
+            border_radius: Some(radius(cosmic.corner_radii.radius_xl)),
+            // libcosmic keeps a 2 px margin around the knob.
+            padding_ratio: 0.1,
         }
     }
 }
@@ -742,20 +738,23 @@ pub mod toggler {
 pub mod menu {
     use super::*;
 
-    /// libcosmic's dropdown menu: the window surface, hover-colored selection.
+    /// libcosmic's dropdown menu: its `Dropdown` container, the window's
+    /// component color with a 1 px divider border that sets it apart from a
+    /// card of the same color, and the hovered row on the primary surface's
+    /// hover color. Iced's menu styles only the hovered row, which libcosmic
+    /// draws in the normal text color.
     pub fn standard(theme: &Theme) -> ::iced::widget::overlay::menu::Style {
         let cosmic = theme.cosmic();
-        let surface = cosmic.background(false);
         ::iced::widget::overlay::menu::Style {
-            background: Background::Color(color(surface.base)),
+            background: Background::Color(color(cosmic.bg_component_color())),
             border: Border {
-                radius: radius(cosmic.corner_radii.radius_m),
+                radius: radius(cosmic.corner_radii.radius_s),
                 width: 1.0,
-                color: color(surface.divider),
+                color: color(cosmic.bg_component_divider()),
             },
-            text_color: color(surface.on),
-            selected_text_color: color(cosmic.accent_text_color()),
-            selected_background: Background::Color(color(surface.component.hover)),
+            text_color: color(cosmic.on_bg_color()),
+            selected_text_color: color(cosmic.on_bg_color()),
+            selected_background: Background::Color(color(cosmic.primary(false).component.hover)),
             shadow: ::iced::Shadow::default(),
         }
     }
@@ -764,14 +763,15 @@ pub mod menu {
 pub mod progress_bar {
     use super::*;
 
-    /// An accent bar on the surface's divider color.
+    /// libcosmic's progress bar: an accent bar on the window's divider color,
+    /// fully rounded.
     pub fn standard(theme: &Theme) -> ::iced::widget::progress_bar::Style {
         let cosmic = theme.cosmic();
         ::iced::widget::progress_bar::Style {
-            background: Background::Color(color(theme.current_container().component.divider)),
+            background: Background::Color(color(cosmic.background(false).divider)),
             bar: Background::Color(color(cosmic.accent.base)),
             border: Border {
-                radius: radius(cosmic.corner_radii.radius_xs),
+                radius: radius(cosmic.corner_radii.radius_xl),
                 ..Border::default()
             },
         }
@@ -781,7 +781,7 @@ pub mod progress_bar {
 pub mod checkbox {
     use super::*;
 
-    /// An accent box when checked, an outlined field when not.
+    /// libcosmic's primary checkbox.
     pub fn standard(
         theme: &Theme,
         status: ::iced::widget::checkbox::Status,
@@ -789,36 +789,33 @@ pub mod checkbox {
         use ::iced::widget::checkbox::{Status, Style};
 
         let cosmic = theme.cosmic();
-        let field = &theme.current_container().component;
+        let small_widget = theme.current_container().small_widget;
         let (checked, hovered, disabled) = match status {
             Status::Active { is_checked } => (is_checked, false, false),
             Status::Hovered { is_checked } => (is_checked, true, false),
             Status::Disabled { is_checked } => (is_checked, false, true),
         };
         let background = match (checked, hovered) {
-            (true, false) => cosmic.accent.base,
-            (true, true) => cosmic.accent.hover,
-            (false, false) => theme.current_container().component.base,
-            (false, true) => field.hover,
+            (true, false) => color(cosmic.accent.base),
+            (true, true) => color(cosmic.accent.hover_state_color()),
+            (false, false) => color(small_widget),
+            (false, true) => over(with_alpha(cosmic.palette.neutral_0, 0.1), small_widget),
         };
-        let style = Style {
-            background: Background::Color(color(background)),
+        let border_color = color(if checked {
+            cosmic.accent.base
+        } else {
+            cosmic.palette.neutral_8
+        });
+        let alpha = if disabled { 0.5 } else { 1.0 };
+        Style {
+            background: Background::Color(background.scale_alpha(alpha)),
             icon_color: color(cosmic.accent.on),
             border: Border {
                 radius: radius(cosmic.corner_radii.radius_xs),
                 width: if checked { 0.0 } else { 1.0 },
-                color: color(field.divider),
+                color: border_color.scale_alpha(alpha),
             },
             text_color: None,
-        };
-        if disabled {
-            Style {
-                background: Background::Color(color(background).scale_alpha(0.5)),
-                icon_color: style.icon_color.scale_alpha(0.5),
-                ..style
-            }
-        } else {
-            style
         }
     }
 }
@@ -826,7 +823,7 @@ pub mod checkbox {
 pub mod radio {
     use super::*;
 
-    /// An accent dot inside an outlined circle.
+    /// libcosmic's radio button: an accent disc with a dot when selected.
     pub fn standard(
         theme: &Theme,
         status: ::iced::widget::radio::Status,
@@ -834,23 +831,27 @@ pub mod radio {
         use ::iced::widget::radio::{Status, Style};
 
         let cosmic = theme.cosmic();
-        let field = &theme.current_container().component;
         let (selected, hovered) = match status {
             Status::Active { is_selected } => (is_selected, false),
             Status::Hovered { is_selected } => (is_selected, true),
         };
+        let fill = if selected {
+            cosmic.accent.base
+        } else {
+            theme.current_container().small_widget
+        };
         Style {
-            background: Background::Color(color(if hovered {
-                field.hover
+            background: Background::Color(if hovered {
+                over(with_alpha(cosmic.palette.neutral_0, 0.1), fill)
             } else {
-                theme.current_container().component.base
-            })),
-            dot_color: color(cosmic.accent.base),
+                color(fill)
+            }),
+            dot_color: color(cosmic.accent.on),
             border_width: 1.0,
             border_color: color(if selected {
                 cosmic.accent.base
             } else {
-                field.divider
+                cosmic.palette.neutral_8
             }),
             text_color: None,
         }
