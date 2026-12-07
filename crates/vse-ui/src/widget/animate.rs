@@ -6,8 +6,8 @@
 //!
 //! `bind` hands its builder a single-use [`Animate`] that can only wrap a
 //! function, so the animation state cannot be shared or fed values from
-//! elsewhere. Debug builds also assert that the wrapped function runs exactly
-//! once per draw, which catches a wrapper that was never installed.
+//! elsewhere. Debug builds also assert that the wrapped function runs during
+//! every draw, which catches a wrapper that was never installed.
 
 use crate::motion::{AnimationState, Mix, SpringConfig, presets};
 use iced::advanced::{
@@ -37,7 +37,7 @@ pub struct Animated<Inner, Value> {
 }
 
 impl<Inner, Value> Animated<Inner, Value> {
-    /// The inner widget's style function must call this binding's `resolve`.
+    /// The inner widget's style function must call this binding's `set_target`.
     pub(crate) fn new(inner: Inner, binding: Binding<Value>) -> Self {
         Self {
             inner,
@@ -74,7 +74,7 @@ impl<Inner, Value: Mix> Animated<Inner, Value> {
     ///
     /// let control = dropdown(vec!["First", "Second"], Some(0), |index| index);
     /// let animated = Animated::bind(|animate| {
-    ///     control.style(animate.wrap(theme::pick_list::standard))
+    ///     control.style(animate.output_of(theme::pick_list::standard))
     /// });
     /// ```
     ///
@@ -87,8 +87,8 @@ impl<Inner, Value: Mix> Animated<Inner, Value> {
     /// let first = dropdown(vec!["First"], Some(0), |index| index);
     /// let second = dropdown(vec!["Second"], Some(0), |index| index);
     /// let animated = Animated::bind(|animate| {
-    ///     let _ = second.style(animate.wrap(theme::pick_list::standard));
-    ///     first.style(animate.wrap(theme::pick_list::standard))
+    ///     let _ = second.style(animate.output_of(theme::pick_list::standard));
+    ///     first.style(animate.output_of(theme::pick_list::standard))
     /// });
     /// ```
     pub fn bind(build: impl FnOnce(Animate<Value>) -> Inner) -> Self {
@@ -102,22 +102,23 @@ impl<Inner, Value: Mix> Animated<Inner, Value> {
 pub struct Animate<Value>(Binding<Value>);
 
 impl<Value: Mix> Animate<Value> {
-    /// Wraps a two-argument function, such as a `(theme, status)` style
-    /// function. Its output becomes the animation target; the wrapped
-    /// function returns the displayed value instead.
-    pub fn wrap<First: ?Sized, Second>(
+    /// Animates the output of a two-argument function, such as a
+    /// `(theme, status)` style function. Its output becomes the animation
+    /// target; the returned function gives the displayed value instead.
+    pub fn output_of<First: ?Sized, Second>(
         self,
         function: impl Fn(&First, Second) -> Value,
     ) -> impl Fn(&First, Second) -> Value {
-        move |first, second| self.0.resolve(function(first, second))
+        move |first, second| self.0.set_target(function(first, second))
     }
 
-    /// Wraps a one-argument function, such as a theme-only style function.
-    pub fn wrap_unary<First: ?Sized>(
+    /// Animates the output of a one-argument function, such as a theme-only
+    /// style function.
+    pub fn output_of_unary<First: ?Sized>(
         self,
         function: impl Fn(&First) -> Value,
     ) -> impl Fn(&First) -> Value {
-        move |first| self.0.resolve(function(first))
+        move |first| self.0.set_target(function(first))
     }
 }
 
@@ -127,8 +128,9 @@ struct WidgetAnimationState<Value> {
     /// The latest frame time. Style functions run during draw, which has no
     /// timestamp, so retargets happen at the frame being drawn.
     now: Instant,
-    /// Resolves since the current draw began, for the debug assertion.
-    resolves: usize,
+    /// Whether `set_target` ran since the current draw began. Only that
+    /// first call retargets; later ones read the displayed value.
+    resolved: bool,
 }
 
 impl<Value> Default for WidgetAnimationState<Value> {
@@ -137,7 +139,7 @@ impl<Value> Default for WidgetAnimationState<Value> {
             animation: AnimationState::default(),
             needs_observation: true,
             now: Instant::now(),
-            resolves: 0,
+            resolved: false,
         }
     }
 }
@@ -183,11 +185,25 @@ impl<Value: Mix> Binding<Value> {
         }
     }
 
+    /// Sets the target for this draw and returns the value to display.
+    ///
     /// Retargets at the latest frame time rather than the wall clock, so a
     /// style change starts exactly at the frame that first displays it.
-    pub(crate) fn resolve(&self, target: Value) -> Value {
+    ///
+    /// Only the first call of a draw sets the target. Overlays can call the
+    /// style function again after the widget drew, sometimes for a status
+    /// other than the displayed one (a scrollable's auto-scroll icon always
+    /// asks for `Active`); retargeting there would make the calls fight
+    /// every frame.
+    pub(crate) fn set_target(&self, target: Value) -> Value {
         let mut state = self.0.borrow_mut();
-        state.resolves += 1;
+        if state.resolved {
+            return state
+                .animation
+                .current()
+                .expect("`resolved` is only set once the animation has been given a target");
+        }
+        state.resolved = true;
         let now = state.now;
         state.animation.resolve(target, now)
     }
@@ -270,7 +286,7 @@ where
         cursor: mouse::Cursor,
         viewport: &Rectangle,
     ) {
-        self.binding.0.borrow_mut().resolves = 0;
+        self.binding.0.borrow_mut().resolved = false;
         self.inner.draw(
             &tree.children[0],
             renderer,
@@ -284,10 +300,10 @@ where
         // the new style, so keep reserving a frame until it has been observed.
         let mut state = self.binding.0.borrow_mut();
         state.needs_observation = false;
-        debug_assert_eq!(
-            state.resolves, 1,
-            "an animated function must run exactly once per draw; \
-             install the function from `Animate::wrap` on the wrapped widget",
+        debug_assert!(
+            state.resolved,
+            "an animated function must run during every draw; \
+             install the function from `Animate::output_of` on the wrapped widget",
         );
     }
     fn mouse_interaction(
@@ -354,8 +370,9 @@ mod tests {
         tree.diff(widget);
     }
 
+    use crate::Theme;
     use iced::advanced::shell::{Bus, Waker};
-    use iced::{Color, Point, Theme, time::Duration};
+    use iced::{Color, Point, time::Duration};
 
     // A different widget, style, and theme exercise the generic wrapper.
     struct ColorProbe {
@@ -390,7 +407,7 @@ mod tests {
             _: mouse::Cursor,
             _: &Rectangle,
         ) {
-            let _ = self.binding.resolve(self.color);
+            let _ = self.binding.set_target(self.color);
         }
         fn update(
             &mut self,
@@ -468,7 +485,34 @@ mod tests {
     }
 
     #[test]
-    #[should_panic(expected = "exactly once per draw")]
+    fn overlay_resolves_after_a_draw_do_not_retarget() {
+        let probe = |color| {
+            Animated::bind(|animate| ColorProbe {
+                color,
+                binding: animate.0,
+            })
+        };
+        let mut control = probe(Color::BLACK);
+        let mut tree = Tree::new(&control);
+        control.diff(&mut tree);
+        control.draw(
+            &tree,
+            &mut (),
+            &(),
+            &renderer::Style::default(),
+            Layout::new(Size::new(20.0, 20.0)),
+            mouse::Cursor::Unavailable,
+            &Rectangle::with_size(Size::new(100.0, 100.0)),
+        );
+        // An overlay asks for another status in the same frame.
+        assert_eq!(control.binding.set_target(Color::WHITE), Color::BLACK);
+        let state = control.binding.0.borrow();
+        assert!(!state.animation.is_animating());
+        assert_eq!(state.animation.current(), Some(Color::BLACK));
+    }
+
+    #[test]
+    #[should_panic(expected = "must run during every draw")]
     fn debug_builds_reject_a_style_function_that_was_never_installed() {
         struct Unstyled;
         impl Meta for Unstyled {}
@@ -493,7 +537,7 @@ mod tests {
         }
 
         let mut control = Animated::<_, Color>::bind(|animate| {
-            let _unused = animate.wrap_unary(|color: &Color| *color);
+            let _unused = animate.output_of_unary(|color: &Color| *color);
             Unstyled
         });
         let mut tree = Tree::new(&control);
@@ -539,7 +583,7 @@ mod tests {
         // Re-diffing the same builder must neither borrow its cell twice nor
         // move its state out of that same cell.
         tree.diff(&mut rebuilt);
-        assert_eq!(rebuilt.inner.binding.resolve(Color::WHITE), displayed);
+        assert_eq!(rebuilt.inner.binding.set_target(Color::WHITE), displayed);
 
         // Match an uninterrupted animation later in its trajectory. Keeping
         // just the displayed color and restarting its spring would diverge.
@@ -557,7 +601,7 @@ mod tests {
         );
         expected.advance(later);
         assert_eq!(
-            rebuilt.inner.binding.resolve(Color::WHITE),
+            rebuilt.inner.binding.set_target(Color::WHITE),
             expected.current().unwrap(),
         );
     }
@@ -597,7 +641,7 @@ mod tests {
         control.draw(
             tree,
             &mut (),
-            &Theme::Dark,
+            &Theme::dark(),
             &renderer::Style::default(),
             Layout::new(tree.size),
             mouse::Cursor::Unavailable,
@@ -727,7 +771,7 @@ mod tests {
                     control.draw(
                         &tree,
                         &mut (),
-                        &Theme::Dark,
+                        &Theme::dark(),
                         &renderer::Style::default(),
                         layout,
                         cursor,
@@ -745,7 +789,7 @@ mod tests {
                 .0
                 .borrow();
             let pressed = crate::theme::segmented_button(
-                &Theme::Dark,
+                &Theme::dark(),
                 Status::Pressed,
                 index == 1,
                 index == 0,
@@ -879,7 +923,7 @@ mod tests {
             control.draw(
                 tree,
                 &mut (),
-                &Theme::Dark,
+                &Theme::dark(),
                 &renderer::Style::default(),
                 layout,
                 cursor,
@@ -888,8 +932,9 @@ mod tests {
             redraw
         };
         frame(&mut control, &mut tree, now, mouse::Cursor::Unavailable);
-        let active = crate::theme::pick_list::standard(&Theme::Dark, Status::Active);
-        let hovered = crate::theme::pick_list::standard(&Theme::Dark, Status::Hovered);
+        let active = crate::theme::pick_list::standard(&Theme::dark(), Status::Active);
+        let hovered = crate::theme::pick_list::standard(&Theme::dark(), Status::Hovered);
+        // A hovered dropdown's border takes the accent.
         assert_ne!(active.border.color, hovered.border.color);
         frame(&mut control, &mut tree, now, inside());
         frame(

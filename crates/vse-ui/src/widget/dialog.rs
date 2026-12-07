@@ -8,14 +8,15 @@
 
 use std::marker::PhantomData;
 
+use crate::Widget as _;
 use crate::{
     Apply,
     motion::{EarlyExitMotion, Motion, SpringConfig, presets},
 };
+use crate::{Element, Theme};
 use iced::advanced::{Widget, renderer};
-use iced::time::Instant;
-use iced::widget::{Space, Widget as _, container, float, opaque};
-use iced::{Color, Element, Fill, Theme, Vector};
+use iced::widget::{Space, container, float, opaque};
+use iced::{Color, Fill, Vector};
 
 mod gate;
 
@@ -79,7 +80,7 @@ where
 
         iced::widget::transition(
             (if open { 1.0 } else { 0.0 }, config),
-            || EarlyExitMotion::new(Motion::new(0.0, Instant::now()), EXIT_THRESHOLD),
+            || EarlyExitMotion::new(Motion::new(0.0), EXIT_THRESHOLD),
             move |exit: &EarlyExitMotion, _| -> Element<'a, Message, Theme, Renderer> {
                 if open || exit.is_present() {
                     present(content(), exit.motion().value(), open).boxed()
@@ -118,7 +119,11 @@ fn present<'a, Message: 'a, Renderer: renderer::Renderer + 'a>(
 mod tests {
     use super::*;
     use iced::widget::{button, column, container, stack, text_input};
-    use iced::{Event, time::Duration, window};
+    use iced::{
+        Event,
+        time::{Duration, Instant},
+        window,
+    };
     use iced_test::{Simulator, selector};
 
     #[derive(Debug, Clone, PartialEq)]
@@ -128,7 +133,7 @@ mod tests {
         Edit(String),
     }
 
-    fn view(open: bool) -> impl iced::widget::Widget<Message> {
+    fn view(open: bool) -> impl crate::Widget<Message> {
         // A stack sizes its layers to the first one, so the page fills the window.
         stack![
             container(button("Page").on_press(Message::Page))
@@ -143,11 +148,11 @@ mod tests {
         ]
     }
 
-    fn frame(sim: &mut Simulator<'_, Message>, now: Instant) {
+    fn frame(sim: &mut Simulator<'_, Message, Theme>, now: Instant) {
         sim.simulate([Event::Window(window::Event::RedrawRequested(now))]);
     }
 
-    fn drain(sim: &mut Simulator<'_, Message>) -> Vec<Message> {
+    fn drain(sim: &mut Simulator<'_, Message, Theme>) -> Vec<Message> {
         sim.drain().collect()
     }
 

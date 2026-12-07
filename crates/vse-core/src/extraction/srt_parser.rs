@@ -12,7 +12,7 @@ pub struct Subtitles(Vec<Subtitle>);
 struct SrtDuration(Duration);
 
 #[derive(Parser)]
-#[grammar = "core/extraction/srt.pest"]
+#[grammar = "extraction/srt.pest"]
 struct SrtParser;
 
 impl FromStr for SrtDuration {

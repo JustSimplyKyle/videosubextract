@@ -1,8 +1,10 @@
 //! Application shell built solely from upstream Iced primitives.
 
+use crate::Widget as _;
+use crate::{Element, Theme};
 use iced::advanced::Widget;
-use iced::widget::{Column, Stack, Widget as _, column, container, row, text};
-use iced::{Alignment, Element, Fill, Length, Renderer, Theme};
+use iced::widget::{Column, Stack, column, container, row, text};
+use iced::{Alignment, Fill, Length, Renderer};
 
 use crate::widget::button;
 
@@ -91,7 +93,7 @@ impl<'a, Message: Clone + 'a> Shell<'a, Message> {
         let page = column![header, shell.content,].spacing(16);
 
         let content = row![
-            container(nav)
+            crate::widget::layer_container(crate::theme::Layer::Primary, nav)
                 .width(if navigation_open { 200 } else { 0 })
                 .height(Length::Fill)
                 .style(crate::theme::container::navigation),

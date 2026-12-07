@@ -2,11 +2,11 @@ use crate::{app::Outcome, apply_traits::ApplyConditional};
 use iced::Color;
 use iced::font::Weight;
 use std::sync::LazyLock;
-use videosubextract::config::{
+use vse_core::config::{
     ChapterParams, Config, ExtractionTarget, ProcessingResolution, SubtitleDetector,
 };
-use videosubextract::native_video_sub_finder::NativeSearchParams;
-use videosubextract::ocr::OcrModel;
+use vse_core::native_video_sub_finder::NativeSearchParams;
+use vse_core::ocr::OcrModel;
 use vse_ui::theme::WithRadius;
 use vse_ui::widget::{AnimatedDropdown, Breakpoint};
 use vse_ui::{Composition, icon_button};
@@ -180,7 +180,9 @@ impl Model {
 
     /// Other pages can be open before a video has been loaded.
     pub fn video_path(&self) -> Option<&std::path::PathBuf> {
-        self.video_player.as_ref().map(video_player_widget::Player::path)
+        self.video_player
+            .as_ref()
+            .map(video_player_widget::Player::path)
     }
 
     /// Zero until a video is loaded.
@@ -313,9 +315,11 @@ impl Model {
     fn view<'a>(&'a self, config: &'a Config) -> impl Widget<Message> + 'a {
         widget::adaptive(move |viewport| {
             let spacing = theme::spacing();
-            let settings = widget::container(self.settings_view(config))
-                .padding(spacing.space_l)
-                .style(theme::container::settings_sidebar);
+            // The sidebar is a primary surface; its fields match it.
+            let settings =
+                widget::layer_container(theme::Layer::Primary, self.settings_view(config))
+                    .padding(spacing.space_l)
+                    .style(theme::container::settings_sidebar);
             let controls = self.video_player.as_ref().map(Self::video_controls);
 
             if viewport.at_least(Breakpoint::Expanded) {
@@ -523,7 +527,9 @@ impl Model {
             );
         }
 
-        widget::scrollable(widget::settings::view_column(sections)).height(Length::Fill)
+        widget::scrollable(widget::settings::view_column(sections))
+            .height(Length::Fill)
+            .apply(widget::AnimatedScrollable::from)
     }
 
     fn chapter_settings(config: &Config) -> impl Widget<SettingsMessage> + '_ {

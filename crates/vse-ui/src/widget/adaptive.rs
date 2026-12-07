@@ -2,7 +2,7 @@
 
 use iced::Size;
 
-use iced::widget::Widget;
+use crate::Widget;
 
 /// Width classes, following Material's window size classes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]

@@ -1,6 +1,32 @@
 //! Upstream Iced widget re-exports and the home for COSMIC-look components.
 
 pub use iced::widget::*;
+// Iced's versions default to Iced's theme; these default to ours.
+pub use crate::{Element, Widget};
+
+// Iced's widget types default their `Theme` parameter to Iced's theme. These
+// aliases shadow them so that naming a type, such as `Container<'_, W>`,
+// means a widget drawn with vse-ui's theme.
+pub type Text<'a, Theme = crate::Theme> = iced::widget::Text<'a, Theme>;
+pub type Container<'a, W, Theme = crate::Theme> = iced::widget::Container<'a, W, Theme>;
+pub type Scrollable<'a, Message, W = Element<'a, Message>, Theme = crate::Theme> =
+    iced::widget::Scrollable<'a, Message, W, Theme>;
+pub type TextInput<'a, Message, Theme = crate::Theme> = iced::widget::TextInput<'a, Message, Theme>;
+pub type TextEditor<'a, Parser, Message, Theme = crate::Theme, Renderer = crate::Renderer> =
+    iced::widget::TextEditor<'a, Parser, Message, Theme, Renderer>;
+pub type PickList<'a, T, L, V, Message, Theme = crate::Theme> =
+    iced::widget::PickList<'a, T, L, V, Message, Theme>;
+pub type Slider<'a, T, Message, Theme = crate::Theme> = iced::widget::Slider<'a, T, Message, Theme>;
+pub type VerticalSlider<'a, T, Message, Theme = crate::Theme> =
+    iced::widget::VerticalSlider<'a, T, Message, Theme>;
+pub type ProgressBar<'a, Theme = crate::Theme> = iced::widget::ProgressBar<'a, Theme>;
+pub type Rule<'a, Theme = crate::Theme> = iced::widget::Rule<'a, Theme>;
+pub type Toggler<'a, Message, Theme = crate::Theme> = iced::widget::Toggler<'a, Message, Theme>;
+pub type Checkbox<'a, Message, Theme = crate::Theme, Renderer = crate::Renderer> =
+    iced::widget::Checkbox<'a, Message, Theme, Renderer>;
+pub type Radio<'a, Message, Theme = crate::Theme> = iced::widget::Radio<'a, Message, Theme>;
+pub type Svg<'a, Theme = crate::Theme> = iced::widget::Svg<'a, Theme>;
+pub type Float<'a, W, Theme = crate::Theme> = iced::widget::Float<'a, W, Theme>;
 pub use iced::widget::{canvas, image, text_editor};
 
 pub mod switch;
@@ -17,6 +43,23 @@ pub use animate::{Animatable, Animate, Animated, animate};
 
 pub mod dropdown;
 pub use dropdown::AnimatedDropdown;
+
+pub mod text_input;
+pub use text_input::{AnimatedTextEditor, AnimatedTextInput};
+
+pub mod slider;
+pub use slider::AnimatedSlider;
+
+pub mod scrollable;
+pub use scrollable::AnimatedScrollable;
+
+pub mod progress_bar;
+pub use progress_bar::{SmoothProgressBar, smooth_progress_bar};
+
+pub mod tooltip;
+
+pub mod layer_container;
+pub use layer_container::{LayerContainer, layer_container};
 
 pub mod adaptive;
 pub use adaptive::{Breakpoint, Viewport, adaptive};
@@ -59,6 +102,20 @@ where
     iced::widget::scrollable(content).spacing(crate::theme::spacing().space_xs)
 }
 
+/// Creates a slider at libcosmic's height, which fits its 26 px handle.
+/// Iced's default height of 16 px would let the handle spill outside.
+pub fn slider<'a, T, Message>(
+    range: std::ops::RangeInclusive<T>,
+    value: T,
+    on_change: impl Fn(T) -> Message + 'a,
+) -> Slider<'a, T, Message>
+where
+    T: Copy + PartialOrd,
+    Message: Clone,
+{
+    iced::widget::slider(range, value, on_change).height(26)
+}
+
 /// Creates a text input using the COSMIC settings-control appearance.
 pub fn text_input<'a, Message: Clone>(
     placeholder: impl iced::widget::text::IntoFragment<'a>,
@@ -67,28 +124,11 @@ pub fn text_input<'a, Message: Clone>(
     iced::widget::text_input(placeholder, value).style(crate::theme::text_input::standard)
 }
 
-/// COSMIC tooltip defaults, adapted from libcosmic's widget helper.
-pub mod tooltip {
-    use iced::widget::Container;
-
-    pub use iced::widget::tooltip::Position;
-    pub type Tooltip<'a, W, V> =
-        iced::widget::Tooltip<'a, W, Container<'a, V, crate::Theme>, crate::Theme>;
-
-    /// Fit tooltip contents automatically and keep the popup inside the viewport.
-    pub fn tooltip<'a, W, V>(content: W, tooltip: V, position: Position) -> Tooltip<'a, W, V> {
-        let tooltip = crate::widget::container(tooltip).padding(crate::theme::spacing().space_xxs);
-        Tooltip::new(content, tooltip, position)
-            .style(crate::theme::container::tooltip)
-            .gap(1)
-    }
-}
-
 pub fn dropdown<'a, Message: Clone + 'a>(
     options: Vec<impl Into<String>>,
     selected: Option<usize>,
     on_select: impl Fn(usize) -> Message + 'a,
-) -> iced::widget::PickList<'a, String, Vec<String>, String, Message> {
+) -> iced::widget::PickList<'a, String, Vec<String>, String, Message, crate::Theme> {
     let options = options.into_iter().map(Into::into).collect::<Vec<_>>();
     let selected = selected.and_then(|index| options.get(index).cloned());
     let indexes = options.clone();
@@ -114,7 +154,7 @@ pub fn spin_button<'a, T, Message>(
     min: T,
     max: T,
     on_press: impl Fn(T) -> Message + 'a,
-) -> impl iced::widget::Widget<Message> + 'a
+) -> impl crate::Widget<Message> + 'a
 where
     T: Copy + std::ops::Add<Output = T> + std::ops::Sub<Output = T> + PartialOrd + 'a,
     Message: Clone + 'a,
@@ -483,7 +523,8 @@ pub mod segmented_control {
 
     use super::button;
     use super::segmented_button::{Entity, SingleSelectModel};
-    use iced::widget::{Widget, row, text};
+    use crate::Widget;
+    use iced::widget::{row, text};
 
     pub const fn horizontal<T>(model: &SingleSelectModel<T>) -> SegmentedControlBuilder<'_, T> {
         SegmentedControlBuilder { model, fill: false }
@@ -546,30 +587,33 @@ pub mod segmented_control {
 
 /// COSMIC's semantic text vocabulary, implemented with upstream Iced text.
 pub mod text {
+    pub use super::Text;
     pub use iced::widget::text;
     pub use iced::widget::text::*;
 
-    pub fn title1<'a>(content: impl text::IntoFragment<'a>) -> Text<'a> {
-        text(content).size(28)
+    /// Headings use [`font::HEADING`](crate::font::HEADING).
+    pub fn title1<'a>(content: impl text::IntoFragment<'a>) -> Text<'a, crate::Theme> {
+        text(content).size(28).font(crate::font::HEADING)
     }
 
-    pub fn title2<'a>(content: impl text::IntoFragment<'a>) -> Text<'a> {
-        text(content).size(20)
+    pub fn title2<'a>(content: impl text::IntoFragment<'a>) -> Text<'a, crate::Theme> {
+        text(content).size(20).font(crate::font::HEADING)
     }
 
-    pub fn title3<'a>(content: impl text::IntoFragment<'a>) -> Text<'a> {
-        text(content).size(18)
+    pub fn title3<'a>(content: impl text::IntoFragment<'a>) -> Text<'a, crate::Theme> {
+        text(content).size(18).font(crate::font::HEADING)
     }
 
-    pub fn body<'a>(content: impl text::IntoFragment<'a>) -> Text<'a> {
+    pub fn body<'a>(content: impl text::IntoFragment<'a>) -> Text<'a, crate::Theme> {
         text(content).size(16)
     }
 
-    pub fn caption<'a>(content: impl text::IntoFragment<'a>) -> Text<'a> {
-        text(content).size(12)
+    /// Small text uses the heavier [`font::SMALL`](crate::font::SMALL).
+    pub fn caption<'a>(content: impl text::IntoFragment<'a>) -> Text<'a, crate::Theme> {
+        text(content).size(12).font(crate::font::SMALL)
     }
 
-    pub fn monotext<'a>(content: impl text::IntoFragment<'a>) -> Text<'a> {
+    pub fn monotext<'a>(content: impl text::IntoFragment<'a>) -> Text<'a, crate::Theme> {
         text(content).font(iced::Font::MONOSPACE)
     }
 }

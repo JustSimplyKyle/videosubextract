@@ -1,14 +1,18 @@
 use std::{env, path::PathBuf};
 
 fn main() {
-    let source = PathBuf::from("third_party/videosubfinder-src/Components/Headless");
+    let source = PathBuf::from("../../third_party/videosubfinder-src/Components/Headless");
     assert!(
         source.join("CMakeLists.txt").is_file(),
         "VideoSubFinder submodule is missing; run `git submodule update --init --recursive`"
     );
 
     // The headless target compiles sources and headers from sibling components.
-    for component in [&source, &source.join("../IPAlgorithms"), &source.join("../Include")] {
+    for component in [
+        &source,
+        &source.join("../IPAlgorithms"),
+        &source.join("../Include"),
+    ] {
         println!("cargo:rerun-if-changed={}", component.display());
     }
 

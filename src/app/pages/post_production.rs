@@ -5,13 +5,14 @@ use cosmic::{
     Apply,
     widget::{self, segmented_button::SingleSelectModel},
 };
-use iced::{Alignment, Length, Subscription, Task, Widget};
+use iced::{Alignment, Length, Subscription, Task};
 use rfd::AsyncFileDialog;
 use std::{fmt::Write, path::PathBuf, time::Duration};
-use videosubextract::config::ExtractionTarget;
-use videosubextract::extraction::chapter_writer::{ChapterLocations, EmbedWriter};
-use videosubextract::extraction::chapters::{ChapterOptions, runs_to_chapters};
-use videosubextract::fl;
+use vse_core::config::ExtractionTarget;
+use vse_core::extraction::chapter_writer::{ChapterLocations, EmbedWriter};
+use vse_core::extraction::chapters::{ChapterOptions, runs_to_chapters};
+use vse_core::fl;
+use vse_ui::Widget;
 use vse_ui::{
     self as cosmic, Composition,
     widget::{AnimatedDropdown, segmented_button::SingleSelectModelBuilder},
@@ -528,7 +529,8 @@ impl Model {
             widget::segmented_control::horizontal(&self.formats).on_activate(Message::SelectFormat);
         let filename = widget::text_input("subtitles", self.effective_filename(sources.video_path))
             .on_input(Message::FilenameChanged)
-            .width(Length::Fixed(220.0));
+            .width(Length::Fixed(220.0))
+            .apply(widget::AnimatedTextInput::from);
         let conversion_labels = OPENCC_MODES
             .iter()
             .map(|(_, label)| *label)
@@ -719,8 +721,8 @@ fn embed_into_video(
 mod tests {
     use super::*;
     use image::RgbaImage;
-    use videosubextract::config::Config;
-    use videosubextract::extraction::Subtitle;
+    use vse_core::config::Config;
+    use vse_core::extraction::Subtitle;
 
     fn add_runs(model: &mut detection::Model, runs: &[(u64, u64, &str)]) {
         let config = Config::default();

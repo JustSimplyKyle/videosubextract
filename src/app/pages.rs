@@ -8,9 +8,10 @@ pub mod text_converter;
 use std::sync::Arc;
 
 use iced::alignment::Vertical;
-use iced::{Length, Subscription, Task, Widget};
-use videosubextract::config::{Config, ExtractionTarget};
-use videosubextract::fl;
+use iced::{Length, Subscription, Task};
+use vse_core::config::{Config, ExtractionTarget};
+use vse_core::fl;
+use vse_ui::Widget;
 use vse_ui::{Composition, theme, widget};
 
 use crate::app::Outcome;
@@ -145,7 +146,9 @@ impl Composition for Pages {
         };
 
         let header = widget::column![
-            widget::text(active.label()).size(36),
+            widget::text(active.label())
+                .size(36)
+                .font(vse_ui::font::HEADING),
             widget::text(active.details(config.extraction_target)).size(14),
         ]
         .spacing(theme::spacing().space_s);

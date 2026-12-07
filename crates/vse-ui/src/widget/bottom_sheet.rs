@@ -6,13 +6,14 @@
 use crate::Apply;
 use std::cell::Cell;
 
+use crate::Widget as _;
 use iced::advanced::widget::{Meta, Operation, Tree, tree};
 use iced::advanced::{Layout, Shell, Widget, layout, mouse, overlay, renderer};
-use iced::widget::{Widget as _, column, container, opaque, space, stack};
+use iced::widget::{column, container, opaque, space, stack};
 use iced::{Color, Fill, Length, Pixels, Rectangle, Renderer, Size, Vector};
 
-use crate::theme::{COSMIC, WithRadius};
-use iced::Theme;
+use crate::Theme;
+use crate::theme::WithRadius;
 
 /// Height of the grab strip at the top of the sheet; the whole strip is draggable.
 const HANDLE_HEIGHT: f32 = 20.0;
@@ -95,13 +96,13 @@ where
         let backdrop = sheet_height > backdrop_height + HEIGHT_EPSILON;
 
         let sheet = column![handle(), self.foreground]
-            .apply(container)
+            .apply(|sheet| crate::widget::layer_container(crate::theme::Layer::Primary, sheet))
             .width(Fill)
             .height(sheet_height)
             // libcosmic's context drawer surface: the primary container,
             // one layer above the background-layer cards beneath.
             .style(|theme| {
-                let radius = COSMIC.corner_radii.radius_m[0];
+                let radius = theme.cosmic().corner_radii.radius_m[0];
                 crate::theme::container::navigation(theme).with_radius(iced::border::top(radius))
             })
             // Keep self clicks from reaching the background beneath.

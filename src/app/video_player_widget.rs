@@ -2,9 +2,9 @@ use crate::app::{Outcome, WARNING_CHANNEL, format_duration};
 use cosmic::Apply;
 use eyre::Context;
 use futures::StreamExt;
+use iced::advanced::graphics::core::length::Constraint;
 use iced::alignment::Horizontal;
 use iced::{Alignment, Length, Subscription, Task};
-use iced::{Widget, advanced::graphics::core::length::Constraint};
 use image::RgbaImage;
 use rfd::AsyncFileDialog;
 use std::{
@@ -12,8 +12,9 @@ use std::{
     sync::atomic::{AtomicU64, Ordering},
     time::{Duration, Instant},
 };
-use videosubextract::fl;
-use videosubextract::video_player::{self, DecoderInfo, VideoDecoder};
+use vse_core::fl;
+use vse_core::video_player::{self, DecoderInfo, VideoDecoder};
+use vse_ui::Widget;
 use vse_ui::{self as cosmic, Composition, icon_button, widget};
 
 /// A missing player means no video has been loaded.
@@ -86,7 +87,7 @@ impl Player {
         let decoder = VideoDecoder::new(
             input,
             None,
-            videosubextract::config::ProcessingResolution::None,
+            vse_core::config::ProcessingResolution::None,
             None,
         )?;
         let info = decoder.info();
@@ -235,6 +236,7 @@ impl Player {
             self.current_time().as_secs_f64(),
             |seconds| PlayerMessage::SeekAbsolute(Duration::from_secs_f64(seconds)),
         )
+        .apply(widget::AnimatedSlider::from)
     }
 
     pub const fn path(&self) -> &PathBuf {

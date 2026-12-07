@@ -86,12 +86,8 @@ impl VideoDecoder {
             time_base,
         };
 
-        let filter_graph = build_filter_graph(
-            info,
-            crop_rectangle,
-            processing_resolution,
-            sample_interval,
-        )?;
+        let filter_graph =
+            build_filter_graph(info, crop_rectangle, processing_resolution, sample_interval)?;
 
         Ok(Self {
             input,

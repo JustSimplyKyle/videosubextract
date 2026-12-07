@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: MPL-2.0
 
+use vse_core::{i18n, native_video_sub_finder};
+
 mod app;
 pub mod apply_traits;
 mod cli;
-
-use videosubextract::{i18n, native_video_sub_finder};
 
 fn main() -> eyre::Result<()> {
     use clap::Parser;
@@ -38,6 +38,8 @@ fn run_gui() -> iced::Result {
     .title(app::AppModel::title)
     .subscription(app::AppModel::subscription)
     .theme(app::AppModel::theme)
+    .fonts(vse_ui::font::FILES)
+    .font(vse_ui::font::DEFAULT)
     .window_size((1100.0, 760.0))
     .run()
 }

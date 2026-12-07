@@ -2,15 +2,16 @@
 //!
 //! The parent owns only the boolean; the widget tree owns the spring and its
 //! frames.
-//! Run the demo with `cargo run -p vse-ui --example switch`.
+//! See it on the Controls page of `cargo run -p vse-ui --example gallery`.
 //! This example handles pointer and touch input; keyboard focus is not implemented.
 
-use crate::motion::{Motion, Motions, mix_oklab, presets};
+use crate::Widget as _;
+use crate::motion::{Motions, mix_oklab, presets};
 use crate::widget::Animated;
+use crate::{Element, Theme};
 use iced::advanced::{Widget, renderer};
-use iced::time::Instant;
-use iced::widget::{Space, Widget as _, button, container, row, stack, transition};
-use iced::{Border, Color, Element, Fill, Theme};
+use iced::widget::{Space, button, container, row, stack, transition};
+use iced::{Border, Color, Fill};
 use std::cell::Cell;
 use std::marker::PhantomData;
 use std::rc::Rc;
@@ -103,13 +104,8 @@ impl<'a, Message: 'static, Renderer: renderer::Renderer + 'static> Switch<'a, Me
         transition(
             [(target, spring_config), (target, presets::snappy())],
             // Mount at the incoming value rather than animating from zero.
-            move || {
-                let now = Instant::now();
-                Motions([Motion::new(target, now), Motion::new(target, now)])
-            },
-            move |Motions([thumb, color]): &Motions<2>,
-                  _|
-                  -> iced::Element<'a, Message, Theme, Renderer> {
+            move || Motions::new([target, target]),
+            move |Motions([thumb, color]): &Motions<2>, _| {
                 let thumb = thumb.value();
                 let color = color.value();
                 let Some(on_toggle) = on_toggle.clone() else {
@@ -119,18 +115,17 @@ impl<'a, Message: 'static, Renderer: renderer::Renderer + 'static> Switch<'a, Me
                 // The button reports its status only to its style function, which
                 // runs before its content draws, so the hint can read it from here.
                 let hovered = Rc::new(Cell::new(false));
-                let status = hovered.clone();
                 button(track(
                     size,
                     thumb,
                     color,
                     true,
-                    Some(hint(size, thumb, hovered)),
+                    Some(hint(size, thumb, hovered.clone())),
                 ))
                 .padding(0)
                 .on_press(())
                 .style(move |_, current| {
-                    status.set(matches!(
+                    hovered.set(matches!(
                         current,
                         button::Status::Hovered | button::Status::Pressed
                     ));
@@ -154,13 +149,14 @@ fn track<'a, Message: 'a, Renderer: renderer::Renderer + 'a>(
     interactive: bool,
     hint: Option<Element<'a, Message, Theme, Renderer>>,
 ) -> impl Widget<Message, Theme, Renderer> + 'a {
-    let alpha = if interactive { 1.0 } else { 0.45 };
+    // libcosmic dims a disabled toggler to half opacity.
+    let alpha = if interactive { 1.0 } else { 0.5 };
 
     let knob = container(Space::new())
         .width(size.thumb_size())
         .height(size.thumb_size())
-        .style(move |_| container::Style {
-            background: Some(Color::WHITE.scale_alpha(alpha).into()),
+        .style(move |theme: &Theme| container::Style {
+            background: Some(crate::theme::toggler::knob(theme).scale_alpha(alpha).into()),
             border: Border {
                 radius: (size.thumb_size() / 2.0).into(),
                 ..Border::default()
@@ -181,9 +177,11 @@ fn track<'a, Message: 'a, Renderer: renderer::Renderer + 'a>(
         .height(size.height)
         .style(move |theme: &Theme| container::Style {
             background: Some(
+                // libcosmic's toggler colors: a fixed neutral when off, the
+                // accent when on.
                 mix_oklab(
-                    theme.palette().background.strong.color,
-                    theme.palette().primary.base.color,
+                    crate::theme::toggler::off_track(theme),
+                    crate::theme::color(theme.cosmic().accent.base),
                     color.clamp(0.0, 1.0),
                 )
                 .scale_alpha(alpha)
@@ -204,7 +202,7 @@ fn hint<'a, Message: 'a, Renderer: renderer::Renderer + 'a>(
     hovered: Rc<Cell<bool>>,
 ) -> Element<'a, Message, Theme, Renderer> {
     let circle = Animated::bind(|animate| {
-        let color = animate.wrap_unary(move |_: &Theme| {
+        let color = animate.output_of_unary(move |_: &Theme| {
             Color::WHITE.scale_alpha(if hovered.get() { 0.35 } else { 0.0 })
         });
         container(Space::new())
@@ -234,9 +232,13 @@ mod tests {
     use iced::advanced::shell::{Bus, Waker};
     use iced::advanced::widget::Tree;
     use iced::advanced::{Layout, Shell, layout, mouse};
-    use iced::{Event, Point, Rectangle, time::Duration, window};
+    use iced::{
+        Event, Point, Rectangle,
+        time::{Duration, Instant},
+        window,
+    };
 
-    type Control = iced::Element<'static, bool, Theme, ()>;
+    type Control = crate::Element<'static, bool, Theme, ()>;
 
     fn send(
         control: &mut Control,
@@ -281,7 +283,7 @@ mod tests {
         control.draw(
             tree,
             &mut (),
-            &Theme::Light,
+            &Theme::light(),
             &renderer::Style::default(),
             Layout::new(tree.size),
             mouse::Cursor::Unavailable,
@@ -318,10 +320,13 @@ mod tests {
     #[test]
     fn presses_emit_the_toggled_value_only_when_interactive() {
         for (control, expected) in [
-            (switch(false).on_toggle(|value| value).build().boxed(), vec![true]),
+            (
+                switch(false).on_toggle(|value| value).build().boxed(),
+                vec![true],
+            ),
             (switch(false).build().boxed(), vec![]),
         ] {
-            let mut sim: iced_test::Simulator<'_, bool> = iced_test::Simulator::new(control);
+            let mut sim: iced_test::Simulator<'_, bool, Theme> = iced_test::Simulator::new(control);
             sim.point_at(Point::new(10.0, 10.0));
             sim.simulate(iced_test::simulator::click());
             assert_eq!(sim.drain().collect::<Vec<_>>(), expected);

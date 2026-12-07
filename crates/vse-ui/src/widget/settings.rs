@@ -1,6 +1,8 @@
+use crate::Widget as _;
+use crate::{Element, Theme};
 use iced::advanced::Widget;
-use iced::widget::{Column, Component, Widget as _, column, component, row, rule, text};
-use iced::{Alignment, Element, Fill, Length, Renderer, Theme};
+use iced::widget::{Column, Component, column, component, row, rule, text};
+use iced::{Alignment, Fill, Length, Renderer};
 
 use crate::components::MessageEmitter;
 use crate::widget::switch;
@@ -52,7 +54,7 @@ impl<'a, Message: 'a> Section<'a, Message> {
         let spacing = crate::theme::spacing();
         let content = column(self.items).spacing(spacing.space_s).width(Fill);
         // An untitled section is just its content: the missing title is void.
-        column![self.title.map(|title| text(title).size(18)), content]
+        column![self.title.map(title3), content]
             .spacing(spacing.space_s)
             .width(Fill)
     }
@@ -177,7 +179,7 @@ pub enum ToggleEvent {
     Changed(bool),
 }
 
-impl<'a, Message: 'a> Component<'a, Message> for ToggleItem<'a, Message> {
+impl<'a, Message: 'a> Component<'a, Message, Theme> for ToggleItem<'a, Message> {
     type State = ();
     type Event = ToggleEvent;
 
@@ -196,8 +198,7 @@ impl<'a, Message: 'a> Component<'a, Message> for ToggleItem<'a, Message> {
                 |description| {
                     column![
                         text(self.label.clone()),
-                        text(description.clone())
-                            .size(12)
+                        crate::widget::text::caption(description.clone())
                             .style(crate::theme::text::settings_label)
                     ]
                     .spacing(crate::theme::spacing().space_xxs)

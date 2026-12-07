@@ -9,8 +9,58 @@
 extern crate self as vse_ui;
 
 pub use iced;
-pub type Element<'a, Message> = iced::Element<'a, Message, theme::Theme>;
-use iced::{Subscription, Widget};
+use iced::Subscription;
+
+/// The renderer vse-ui draws with.
+pub type Renderer = iced::Renderer;
+
+/// A boxed widget, drawn with vse-ui's [`Theme`] unless told otherwise.
+pub type Element<'a, Message, Theme = theme::Theme, Renderer = crate::Renderer> =
+    iced::Element<'a, Message, Theme, Renderer>;
+
+/// Iced's `Widget` extension trait, defaulting to vse-ui's [`Theme`].
+///
+/// Import this one instead of `iced::Widget`: `impl Widget<Message>` then
+/// means a widget drawn with vse-ui's theme, and `map`, `boxed`, and
+/// `explain` work as they do in Iced. Importing both makes those methods
+/// ambiguous.
+pub trait Widget<Message, Theme = theme::Theme, Renderer = crate::Renderer>:
+    iced::advanced::Widget<Message, Theme, Renderer>
+{
+    /// Transforms the messages this widget produces.
+    fn map<F, B>(self, f: F) -> iced::advanced::widget::Map<Self, F, Message>
+    where
+        Self: Sized,
+        F: Fn(Message) -> B,
+    {
+        iced::advanced::Widget::_map(self, f)
+    }
+
+    /// Boxes this widget into an [`Element`].
+    fn boxed<'a>(self) -> Element<'a, Message, Theme, Renderer>
+    where
+        Self: Sized + 'a,
+    {
+        iced::advanced::Widget::_boxed(self)
+    }
+
+    /// Draws this widget's layout, for debugging.
+    fn explain(
+        self,
+        color: impl Into<iced::Color>,
+    ) -> impl iced::advanced::Widget<Message, Theme, Renderer>
+    where
+        Self: Sized,
+        Renderer: iced::advanced::Renderer,
+    {
+        iced::widget::Widget::explain(self, color)
+    }
+}
+
+impl<T, Message, Theme, Renderer> Widget<Message, Theme, Renderer> for T where
+    T: iced::advanced::Widget<Message, Theme, Renderer>
+{
+}
 pub use outcome::Outcome;
 pub use theme::Theme;
 
@@ -79,10 +129,44 @@ pub trait ApplyConditional: Sized {
 
 impl<T> ApplyConditional for T {}
 
+/// The interface typeface, Inter, embedded so the app looks the same
+/// whatever fonts the system has. It is designed and hinted for small UI
+/// sizes, and has square punctuation and quotes (stylistic sets `ss07` and
+/// `ss08`). Characters it lacks, such as CJK, fall back to system fonts. See
+/// `fonts/README.md` for where the files come from.
+///
+/// Load [`FILES`](font::FILES) and make [`DEFAULT`](font::DEFAULT) the
+/// application's default font:
+///
+/// ```ignore
+/// iced::application(boot, update, view)
+///     .fonts(vse_ui::font::FILES)
+///     .font(vse_ui::font::DEFAULT)
+/// ```
 pub mod font {
-    /// Temporary counterpart for COSMIC's semantic semibold font token.
-    pub const fn semibold() -> iced::Font {
-        iced::Font::DEFAULT
+    use iced::Font;
+    use iced::font::Weight;
+
+    /// Every embedded font file, under the SIL Open Font License.
+    pub const FILES: [&[u8]; 3] = [
+        include_bytes!("../fonts/Inter-Regular.ttf"),
+        include_bytes!("../fonts/Inter-Medium.ttf"),
+        include_bytes!("../fonts/Inter-SemiBold.ttf"),
+    ];
+
+    /// Body text: Inter at its regular weight.
+    pub const DEFAULT: Font = Font::new("Inter");
+
+    /// Text at 13 px and below: Inter medium. Thin regular stems wash out
+    /// at small sizes; the heavier weight keeps captions crisp.
+    pub const SMALL: Font = DEFAULT.weight(Weight::Medium);
+
+    /// Headings: Inter semibold.
+    pub const HEADING: Font = DEFAULT.weight(Weight::Semibold);
+
+    /// Emphasized body text: Inter semibold.
+    pub const fn semibold() -> Font {
+        DEFAULT.weight(Weight::Semibold)
     }
 }
 
@@ -106,18 +190,18 @@ pub trait Composition {
     fn subscription(&self, context: Self::SubscriptionContext<'_>) -> Subscription<Self::Message>;
 }
 
-// ## Examples
-// # Full delegation:
-// `delegate_widget!(animated; Message, Theme, Renderer);``
-//
-// # Partial delegation (e.g., custom update, delegate everything else):
-//
-// ```rust
-//     delegate_widget!(
+/// ## Examples
+/// # Full delegation:
+/// `delegate_widget!(animated; Message, Theme, Renderer);`
+///
+/// # Partial delegation (e.g., custom update, delegate everything else):
+///
+/// ```ignore
+///     delegate_widget!(
 ///        animated; Message, Theme, Renderer;
 ///        size, tag, state, diff, layout, draw, operate, mouse_interaction, overlay
 ///    );
-// ```
+/// ```
 #[macro_export]
 macro_rules! delegate_widget {
     ($field:ident; $Message:ty, $Theme:ty, $Renderer:ty $(,)?) => {
