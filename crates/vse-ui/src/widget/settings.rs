@@ -54,7 +54,7 @@ impl<'a, Message: 'a> Section<'a, Message> {
         let spacing = crate::theme::spacing();
         let content = column(self.items).spacing(spacing.space_s).width(Fill);
         // An untitled section is just its content: the missing title is void.
-        column![self.title.map(|title| text(title).size(18)), content]
+        column![self.title.map(title3), content]
             .spacing(spacing.space_s)
             .width(Fill)
     }
@@ -198,8 +198,7 @@ impl<'a, Message: 'a> Component<'a, Message, Theme> for ToggleItem<'a, Message> 
                 |description| {
                     column![
                         text(self.label.clone()),
-                        text(description.clone())
-                            .size(12)
+                        crate::widget::text::caption(description.clone())
                             .style(crate::theme::text::settings_label)
                     ]
                     .spacing(crate::theme::spacing().space_xxs)

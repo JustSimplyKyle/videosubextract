@@ -180,7 +180,9 @@ impl Composition for Pages {
         };
 
         let header = widget::column![
-            widget::text(active.label()).size(36),
+            widget::text(active.label())
+                .size(36)
+                .font(vse_ui::font::HEADING),
             widget::text(active.details(config.extraction_target)).size(14),
         ]
         .spacing(theme::spacing().space_s);

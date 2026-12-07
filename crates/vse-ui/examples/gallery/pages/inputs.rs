@@ -114,6 +114,7 @@ impl Composition for Model {
             widget::row![
                 widget::text("Save with an empty name to see an error report.")
                     .size(13)
+                    .font(vse_ui::font::SMALL)
                     .width(Length::Fill),
                 widget::button("Save")
                     .style(theme::button::suggested)

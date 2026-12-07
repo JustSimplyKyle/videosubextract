@@ -111,7 +111,9 @@ impl Composition for Pages {
         };
 
         let header = widget::column![
-            widget::text(self.active.label()).size(36),
+            widget::text(self.active.label())
+                .size(36)
+                .font(vse_ui::font::HEADING),
             widget::text(self.active.details()).size(14),
         ]
         .spacing(theme::spacing().space_s);

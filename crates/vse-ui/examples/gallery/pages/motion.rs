@@ -75,7 +75,8 @@ impl Composition for Model {
                         "The job keeps running if you switch pages: the page list \
                          subscribes to it whichever page is showing.",
                     )
-                    .size(13),
+                    .size(13)
+                    .font(vse_ui::font::SMALL),
                 )
                 .build()
                 .boxed(),

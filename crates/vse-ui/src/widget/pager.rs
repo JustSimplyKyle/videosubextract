@@ -51,7 +51,7 @@ fn indicator<T>(model: &SingleSelectModel<T>) -> impl Widget<Entity> + '_ {
         .apply(row)
         .spacing(4)
         .align_y(Alignment::Center);
-    let label = iced::widget::text(entries[&active].text()).size(12);
+    let label = crate::widget::text::caption(entries[&active].text());
     row![dots, label].spacing(8).align_y(Alignment::Center)
 }
 

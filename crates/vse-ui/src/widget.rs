@@ -591,24 +591,26 @@ pub mod text {
     pub use iced::widget::text;
     pub use iced::widget::text::*;
 
+    /// Headings use [`font::HEADING`](crate::font::HEADING).
     pub fn title1<'a>(content: impl text::IntoFragment<'a>) -> Text<'a, crate::Theme> {
-        text(content).size(28)
+        text(content).size(28).font(crate::font::HEADING)
     }
 
     pub fn title2<'a>(content: impl text::IntoFragment<'a>) -> Text<'a, crate::Theme> {
-        text(content).size(20)
+        text(content).size(20).font(crate::font::HEADING)
     }
 
     pub fn title3<'a>(content: impl text::IntoFragment<'a>) -> Text<'a, crate::Theme> {
-        text(content).size(18)
+        text(content).size(18).font(crate::font::HEADING)
     }
 
     pub fn body<'a>(content: impl text::IntoFragment<'a>) -> Text<'a, crate::Theme> {
         text(content).size(16)
     }
 
+    /// Small text uses the heavier [`font::SMALL`](crate::font::SMALL).
     pub fn caption<'a>(content: impl text::IntoFragment<'a>) -> Text<'a, crate::Theme> {
-        text(content).size(12)
+        text(content).size(12).font(crate::font::SMALL)
     }
 
     pub fn monotext<'a>(content: impl text::IntoFragment<'a>) -> Text<'a, crate::Theme> {

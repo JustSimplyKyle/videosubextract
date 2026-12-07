@@ -38,6 +38,8 @@ fn run_gui() -> iced::Result {
     .title(app::AppModel::title)
     .subscription(app::AppModel::subscription)
     .theme(app::AppModel::theme)
+    .fonts(vse_ui::font::FILES)
+    .font(vse_ui::font::DEFAULT)
     .window_size((1100.0, 760.0))
     .run()
 }

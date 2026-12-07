@@ -39,6 +39,8 @@ fn main() -> iced::Result {
         .title("vse-ui gallery")
         .theme(|_: &Gallery| vse_ui::Theme::dark())
         .subscription(Gallery::subscription)
+        .fonts(vse_ui::font::FILES)
+        .font(vse_ui::font::DEFAULT)
         .window_size((960, 720))
         .run()
 }

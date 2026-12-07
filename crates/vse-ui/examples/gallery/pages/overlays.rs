@@ -65,7 +65,11 @@ impl Composition for Model {
                 .boxed(),
             settings::section()
                 .title("Tooltips")
-                .add(widget::text("Rest the pointer on a button, then move away.").size(13))
+                .add(
+                    widget::text("Rest the pointer on a button, then move away.")
+                        .size(13)
+                        .font(vse_ui::font::SMALL),
+                )
                 .add(tooltips)
                 .build()
                 .boxed(),
@@ -76,7 +80,8 @@ impl Composition for Model {
                         "Faint at rest, clearer while the pointer is over the list, \
                          accented while dragged.",
                     )
-                    .size(13),
+                    .size(13)
+                    .font(vse_ui::font::SMALL),
                 )
                 .add(list)
                 .build()

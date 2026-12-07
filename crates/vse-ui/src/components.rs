@@ -2,7 +2,7 @@
 
 use std::rc::Rc;
 
-use iced::widget::{column, row, text};
+use iced::widget::{column, row};
 
 use crate::Widget;
 use iced::{Fill, Length};
@@ -20,7 +20,7 @@ pub fn dialog<'a, Message: 'a>(
     // Dialogs sit on the primary surface; fields inside them match it.
     crate::widget::layer_container(
         crate::theme::Layer::Primary,
-        column![text(title.into()).size(20), body, actions].spacing(24),
+        column![crate::widget::text::title2(title.into()), body, actions].spacing(24),
     )
     .padding(24)
     .width(570)

@@ -54,7 +54,9 @@ impl Composition for Model {
 
     fn view<'a>(&'a self, (): ()) -> impl Widget<Message> + 'a {
         let step = widget::column![
-            widget::text(self.steps.entries()[&self.steps.active()].text()).size(24),
+            widget::text(self.steps.entries()[&self.steps.active()].text())
+                .size(24)
+                .font(vse_ui::font::HEADING),
             widget::text(*self.steps.active_data()),
             pager::horizontal(&self.steps).on_activate(Message::SelectStep),
             widget::row![

@@ -91,6 +91,7 @@ impl Composition for Model {
                 .add(
                     widget::text("Toggle quickly: a spring reverses without losing speed.")
                         .size(13)
+                        .font(vse_ui::font::SMALL)
                         .width(Fill),
                 )
                 .add(

@@ -129,10 +129,44 @@ pub trait ApplyConditional: Sized {
 
 impl<T> ApplyConditional for T {}
 
+/// The interface typeface, Inter, embedded so the app looks the same
+/// whatever fonts the system has. It is designed and hinted for small UI
+/// sizes, and has square punctuation and quotes (stylistic sets `ss07` and
+/// `ss08`). Characters it lacks, such as CJK, fall back to system fonts. See
+/// `fonts/README.md` for where the files come from.
+///
+/// Load [`FILES`](font::FILES) and make [`DEFAULT`](font::DEFAULT) the
+/// application's default font:
+///
+/// ```ignore
+/// iced::application(boot, update, view)
+///     .fonts(vse_ui::font::FILES)
+///     .font(vse_ui::font::DEFAULT)
+/// ```
 pub mod font {
-    /// Temporary counterpart for COSMIC's semantic semibold font token.
-    pub const fn semibold() -> iced::Font {
-        iced::Font::DEFAULT
+    use iced::Font;
+    use iced::font::Weight;
+
+    /// Every embedded font file, under the SIL Open Font License.
+    pub const FILES: [&[u8]; 3] = [
+        include_bytes!("../fonts/Inter-Regular.ttf"),
+        include_bytes!("../fonts/Inter-Medium.ttf"),
+        include_bytes!("../fonts/Inter-SemiBold.ttf"),
+    ];
+
+    /// Body text: Inter at its regular weight.
+    pub const DEFAULT: Font = Font::new("Inter");
+
+    /// Text at 13 px and below: Inter medium. Thin regular stems wash out
+    /// at small sizes; the heavier weight keeps captions crisp.
+    pub const SMALL: Font = DEFAULT.weight(Weight::Medium);
+
+    /// Headings: Inter semibold.
+    pub const HEADING: Font = DEFAULT.weight(Weight::Semibold);
+
+    /// Emphasized body text: Inter semibold.
+    pub const fn semibold() -> Font {
+        DEFAULT.weight(Weight::Semibold)
     }
 }
 
