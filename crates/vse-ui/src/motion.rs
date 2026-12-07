@@ -341,6 +341,13 @@ impl iced::widget::transition::Program for Motion {
 /// ```
 pub struct Motions<const N: usize>(pub [Motion; N]);
 
+impl<const N: usize> Motions<N> {
+    pub fn new(target: [f32; N]) -> Self {
+        let instant = Instant::now();
+        Self(target.map(|x| Motion::new(x, instant)))
+    }
+}
+
 impl<const N: usize> iced::widget::transition::Program for Motions<N> {
     type Value = [(f32, SpringConfig); N];
 

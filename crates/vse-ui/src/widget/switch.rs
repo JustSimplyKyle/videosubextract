@@ -103,13 +103,8 @@ impl<'a, Message: 'static, Renderer: renderer::Renderer + 'static> Switch<'a, Me
         transition(
             [(target, spring_config), (target, presets::snappy())],
             // Mount at the incoming value rather than animating from zero.
-            move || {
-                let now = Instant::now();
-                Motions([Motion::new(target, now), Motion::new(target, now)])
-            },
-            move |Motions([thumb, color]): &Motions<2>,
-                  _|
-                  -> iced::Element<'a, Message, Theme, Renderer> {
+            move || Motions::new([target, target]),
+            move |Motions([thumb, color]): &Motions<2>, _| {
                 let thumb = thumb.value();
                 let color = color.value();
                 let Some(on_toggle) = on_toggle.clone() else {
@@ -119,18 +114,17 @@ impl<'a, Message: 'static, Renderer: renderer::Renderer + 'static> Switch<'a, Me
                 // The button reports its status only to its style function, which
                 // runs before its content draws, so the hint can read it from here.
                 let hovered = Rc::new(Cell::new(false));
-                let status = hovered.clone();
                 button(track(
                     size,
                     thumb,
                     color,
                     true,
-                    Some(hint(size, thumb, hovered)),
+                    Some(hint(size, thumb, hovered.clone())),
                 ))
                 .padding(0)
                 .on_press(())
                 .style(move |_, current| {
-                    status.set(matches!(
+                    hovered.set(matches!(
                         current,
                         button::Status::Hovered | button::Status::Pressed
                     ));
@@ -318,7 +312,10 @@ mod tests {
     #[test]
     fn presses_emit_the_toggled_value_only_when_interactive() {
         for (control, expected) in [
-            (switch(false).on_toggle(|value| value).build().boxed(), vec![true]),
+            (
+                switch(false).on_toggle(|value| value).build().boxed(),
+                vec![true],
+            ),
             (switch(false).build().boxed(), vec![]),
         ] {
             let mut sim: iced_test::Simulator<'_, bool> = iced_test::Simulator::new(control);
