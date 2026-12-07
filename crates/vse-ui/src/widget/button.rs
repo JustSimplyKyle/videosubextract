@@ -5,10 +5,11 @@ use std::marker::PhantomData;
 use super::animate::{Animatable, Animated, Binding};
 use crate::delegate_widget;
 use crate::motion::{Mix, mix_oklab};
+use crate::{Element, Theme};
 use iced::advanced::widget::Meta;
 use iced::advanced::{Widget, renderer};
 pub use iced::widget::button::*;
-use iced::{Background, Element, Length, Padding, Theme};
+use iced::{Background, Length, Padding};
 use springs::SpringConfig;
 
 pub fn button<'a, Message, W>(content: W) -> Button<'a, Message, W>
@@ -162,10 +163,10 @@ where
     }
 }
 
-impl<'a, Message: Clone + 'a, W> From<iced::widget::Button<'a, Message, W>>
-    for Animated<iced::widget::Button<'a, Message, W>, iced::widget::button::Style>
+impl<'a, Message: Clone + 'a, W> From<iced::widget::Button<'a, Message, W, Theme>>
+    for Animated<iced::widget::Button<'a, Message, W, Theme>, iced::widget::button::Style>
 {
-    fn from(button: iced::widget::Button<'a, Message, W>) -> Self {
+    fn from(button: iced::widget::Button<'a, Message, W, Theme>) -> Self {
         Animated::bind(|animate| button.style(animate.output_of(crate::theme::button::standard)))
     }
 }

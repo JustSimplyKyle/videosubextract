@@ -6,13 +6,14 @@
 //! [`EarlyExitMotion`] finishes its exit. Its placement follows Iced's.
 
 use crate::Apply;
-use crate::motion::{EarlyExitMotion, Motion, SpringConfig, frame_action, presets};
+use crate::Theme;
+use crate::motion::{EarlyExitMotion, Motion, SpringConfig, presets};
 use iced::advanced::widget::{Meta, Operation, Tree, tree};
 use iced::advanced::{Layout, Shell, Widget, layout, mouse, overlay, renderer};
 use iced::time::{Duration, Instant};
 use iced::widget::container::{self, Container};
 use iced::widget::transition::Program;
-use iced::{Event, Length, Point, Rectangle, Size, Theme, Vector, window};
+use iced::{Event, Length, Point, Rectangle, Size, Vector, window};
 use std::cell::Cell;
 use std::rc::Rc;
 
@@ -561,12 +562,12 @@ mod tests {
 
     #[test]
     fn fading_scales_every_color() {
-        let style = fade(crate::theme::container::tooltip(&Theme::Dark), 0.5);
+        let style = fade(crate::theme::container::tooltip(&Theme::dark()), 0.5);
         let Some(iced::Background::Color(background)) = style.background else {
             panic!("the tooltip surface is a solid color");
         };
         let Some(iced::Background::Color(opaque)) =
-            crate::theme::container::tooltip(&Theme::Dark).background
+            crate::theme::container::tooltip(&Theme::dark()).background
         else {
             unreachable!()
         };

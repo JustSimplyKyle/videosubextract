@@ -39,7 +39,7 @@
 //! use iced::widget::{progress_bar, transition};
 //! use vse_ui::motion::{Motion, presets};
 //!
-//! fn smooth_progress<Message: 'static>(progress: f32) -> impl iced::Widget<Message> {
+//! fn smooth_progress<Message: 'static>(progress: f32) -> impl vse_ui::Widget<Message> {
 //!     transition(
 //!         (progress, presets::gentle()),
 //!         || Motion::new(0.0),
@@ -54,7 +54,8 @@
 //!
 //! ```
 //! use iced::widget::{text, transition};
-//! use iced::{Color, Widget};
+//! use iced::Color;
+//! use vse_ui::Widget;
 //! use vse_ui::motion::{EarlyExitMotion, Motion, presets};
 //!
 //! fn toast<Message: 'static>(visible: bool) -> impl Widget<Message> {
@@ -323,7 +324,7 @@ impl iced::widget::transition::Program for Motion {
 /// use iced::widget::{column, progress_bar, transition};
 /// use vse_ui::motion::{Motion, Motions, presets};
 ///
-/// fn bars<Message: 'static>(target: f32) -> impl iced::Widget<Message> {
+/// fn bars<Message: 'static>(target: f32) -> impl vse_ui::Widget<Message> {
 ///     transition(
 ///         [(target, presets::bouncy()), (target, presets::snappy())],
 ///         move || Motions([Motion::new(target), Motion::new(target)]),

@@ -3,7 +3,8 @@
 //! The dialog lives in the root's shell, not on this page, so the page asks
 //! for it with an event, as VideoSubExtract's pages ask for their settings.
 
-use iced::{Length, Subscription, Widget};
+use iced::{Length, Subscription};
+use vse_ui::Widget;
 use vse_ui::widget::{self, AnimatedScrollable, settings, tooltip};
 use vse_ui::{Apply, Composition, Outcome, theme};
 

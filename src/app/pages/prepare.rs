@@ -315,9 +315,11 @@ impl Model {
     fn view<'a>(&'a self, config: &'a Config) -> impl Widget<Message> + 'a {
         widget::adaptive(move |viewport| {
             let spacing = theme::spacing();
-            let settings = widget::container(self.settings_view(config))
-                .padding(spacing.space_l)
-                .style(theme::container::settings_sidebar);
+            // The sidebar is a primary surface; its fields match it.
+            let settings =
+                widget::layer_container(theme::Layer::Primary, self.settings_view(config))
+                    .padding(spacing.space_l)
+                    .style(theme::container::settings_sidebar);
             let controls = self.video_player.as_ref().map(Self::video_controls);
 
             if viewport.at_least(Breakpoint::Expanded) {

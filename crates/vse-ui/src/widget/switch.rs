@@ -5,11 +5,13 @@
 //! See it on the Controls page of `cargo run -p vse-ui --example gallery`.
 //! This example handles pointer and touch input; keyboard focus is not implemented.
 
+use crate::Widget as _;
 use crate::motion::{Motions, mix_oklab, presets};
 use crate::widget::Animated;
+use crate::{Element, Theme};
 use iced::advanced::{Widget, renderer};
-use iced::widget::{Space, Widget as _, button, container, row, stack, transition};
-use iced::{Border, Color, Element, Fill, Theme};
+use iced::widget::{Space, button, container, row, stack, transition};
+use iced::{Border, Color, Fill};
 use std::cell::Cell;
 use std::marker::PhantomData;
 use std::rc::Rc;
@@ -174,9 +176,11 @@ fn track<'a, Message: 'a, Renderer: renderer::Renderer + 'a>(
         .height(size.height)
         .style(move |theme: &Theme| container::Style {
             background: Some(
+                // libcosmic's toggler colors: a fixed neutral when off, the
+                // accent when on.
                 mix_oklab(
-                    theme.palette().background.strong.color,
-                    theme.palette().primary.base.color,
+                    crate::theme::toggler::off_track(theme),
+                    crate::theme::color(theme.cosmic().accent.base),
                     color.clamp(0.0, 1.0),
                 )
                 .scale_alpha(alpha)
@@ -233,7 +237,7 @@ mod tests {
         window,
     };
 
-    type Control = iced::Element<'static, bool, Theme, ()>;
+    type Control = crate::Element<'static, bool, Theme, ()>;
 
     fn send(
         control: &mut Control,
@@ -278,7 +282,7 @@ mod tests {
         control.draw(
             tree,
             &mut (),
-            &Theme::Light,
+            &Theme::light(),
             &renderer::Style::default(),
             Layout::new(tree.size),
             mouse::Cursor::Unavailable,
@@ -321,7 +325,7 @@ mod tests {
             ),
             (switch(false).build().boxed(), vec![]),
         ] {
-            let mut sim: iced_test::Simulator<'_, bool> = iced_test::Simulator::new(control);
+            let mut sim: iced_test::Simulator<'_, bool, Theme> = iced_test::Simulator::new(control);
             sim.point_at(Point::new(10.0, 10.0));
             sim.simulate(iced_test::simulator::click());
             assert_eq!(sim.drain().collect::<Vec<_>>(), expected);

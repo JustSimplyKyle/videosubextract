@@ -2,9 +2,9 @@ use crate::app::{Outcome, WARNING_CHANNEL, format_duration};
 use cosmic::Apply;
 use eyre::Context;
 use futures::StreamExt;
+use iced::advanced::graphics::core::length::Constraint;
 use iced::alignment::Horizontal;
 use iced::{Alignment, Length, Subscription, Task};
-use iced::{Widget, advanced::graphics::core::length::Constraint};
 use image::RgbaImage;
 use rfd::AsyncFileDialog;
 use std::{
@@ -14,6 +14,7 @@ use std::{
 };
 use videosubextract::fl;
 use videosubextract::video_player::{self, DecoderInfo, VideoDecoder};
+use vse_ui::Widget;
 use vse_ui::{self as cosmic, Composition, icon_button, widget};
 
 /// A missing player means no video has been loaded.

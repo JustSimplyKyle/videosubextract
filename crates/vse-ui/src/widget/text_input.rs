@@ -19,10 +19,10 @@
 pub use iced::widget::text_input::*;
 
 use super::animate::Animated;
+use crate::Theme;
 use crate::motion::Mix;
 use crate::motion::mix_oklab;
 use crate::motion::style::{mix_background, mix_border};
-use iced::Theme;
 use iced::advanced::text;
 use iced::widget::TextEditor;
 

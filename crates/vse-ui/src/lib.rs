@@ -9,8 +9,58 @@
 extern crate self as vse_ui;
 
 pub use iced;
-pub type Element<'a, Message> = iced::Element<'a, Message, theme::Theme>;
-use iced::{Subscription, Widget};
+use iced::Subscription;
+
+/// The renderer vse-ui draws with.
+pub type Renderer = iced::Renderer;
+
+/// A boxed widget, drawn with vse-ui's [`Theme`] unless told otherwise.
+pub type Element<'a, Message, Theme = theme::Theme, Renderer = crate::Renderer> =
+    iced::Element<'a, Message, Theme, Renderer>;
+
+/// Iced's `Widget` extension trait, defaulting to vse-ui's [`Theme`].
+///
+/// Import this one instead of `iced::Widget`: `impl Widget<Message>` then
+/// means a widget drawn with vse-ui's theme, and `map`, `boxed`, and
+/// `explain` work as they do in Iced. Importing both makes those methods
+/// ambiguous.
+pub trait Widget<Message, Theme = theme::Theme, Renderer = crate::Renderer>:
+    iced::advanced::Widget<Message, Theme, Renderer>
+{
+    /// Transforms the messages this widget produces.
+    fn map<F, B>(self, f: F) -> iced::advanced::widget::Map<Self, F, Message>
+    where
+        Self: Sized,
+        F: Fn(Message) -> B,
+    {
+        iced::advanced::Widget::_map(self, f)
+    }
+
+    /// Boxes this widget into an [`Element`].
+    fn boxed<'a>(self) -> Element<'a, Message, Theme, Renderer>
+    where
+        Self: Sized + 'a,
+    {
+        iced::advanced::Widget::_boxed(self)
+    }
+
+    /// Draws this widget's layout, for debugging.
+    fn explain(
+        self,
+        color: impl Into<iced::Color>,
+    ) -> impl iced::advanced::Widget<Message, Theme, Renderer>
+    where
+        Self: Sized,
+        Renderer: iced::advanced::Renderer,
+    {
+        iced::widget::Widget::explain(self, color)
+    }
+}
+
+impl<T, Message, Theme, Renderer> Widget<Message, Theme, Renderer> for T where
+    T: iced::advanced::Widget<Message, Theme, Renderer>
+{
+}
 pub use outcome::Outcome;
 pub use theme::Theme;
 

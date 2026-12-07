@@ -4,7 +4,8 @@
 //! borrows them, and its update gets them mutably as its context.
 
 use crate::{Preferences, Preset};
-use iced::{Alignment, Fill, Subscription, Widget};
+use iced::{Alignment, Fill, Subscription};
+use vse_ui::Widget;
 use vse_ui::widget::{self, Animated, settings, switch};
 use vse_ui::{Apply, Composition, Outcome, theme};
 

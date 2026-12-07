@@ -28,7 +28,8 @@
 
 mod pages;
 
-use iced::{Subscription, Task, Widget};
+use iced::{Subscription, Task};
+use vse_ui::Widget;
 use vse_ui::motion::{SpringConfig, presets};
 use vse_ui::widget::{self, AnimatedDropdown};
 use vse_ui::{Apply, Composition, Outcome, components, shell, theme};
@@ -36,7 +37,7 @@ use vse_ui::{Apply, Composition, Outcome, components, shell, theme};
 fn main() -> iced::Result {
     iced::application(Gallery::new, Gallery::update, Gallery::view)
         .title("vse-ui gallery")
-        .theme(|_: &Gallery| theme::iced_theme())
+        .theme(|_: &Gallery| vse_ui::Theme::dark())
         .subscription(Gallery::subscription)
         .window_size((960, 720))
         .run()

@@ -10,11 +10,12 @@ use pages::{Page, Pages};
 use async_channel::{Receiver, Sender};
 use cosmic_config::{self, CosmicConfigEntry};
 use futures::SinkExt;
-pub(crate) use iced::{Alignment, Length, Subscription, Task, Widget};
+pub(crate) use iced::{Alignment, Length, Subscription, Task};
 use std::sync::LazyLock;
 use std::{sync::Arc, time::Duration};
 use videosubextract::config::{Config, Language};
 use videosubextract::{fl, i18n};
+pub(crate) use vse_ui::Widget;
 pub(crate) use vse_ui::widget;
 use vse_ui::widget::AnimatedDropdown;
 pub(crate) use vse_ui::widget::icon;
@@ -152,8 +153,8 @@ impl AppModel {
         format!("{} — {}", fl!("app-title"), self.pages.active().label())
     }
 
-    pub fn theme(&self) -> iced::Theme {
-        vse_ui::theme::iced_theme()
+    pub fn theme(&self) -> vse_ui::Theme {
+        vse_ui::Theme::dark()
     }
 
     pub fn subscription(&self) -> Subscription<Message> {

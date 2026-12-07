@@ -7,9 +7,10 @@ pub mod prepare;
 use std::sync::Arc;
 
 use iced::alignment::Vertical;
-use iced::{Length, Subscription, Widget};
+use iced::{Length, Subscription};
 use videosubextract::config::{Config, ExtractionTarget};
 use videosubextract::fl;
+use vse_ui::Widget;
 use vse_ui::{Composition, theme, widget};
 
 use crate::app::Outcome;

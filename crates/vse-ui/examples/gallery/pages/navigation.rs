@@ -4,7 +4,8 @@
 //! (`Outcome<Message>` means `Event = !`) and the parent forwards it with
 //! `passthrough`.
 
-use iced::{Subscription, Widget};
+use iced::Subscription;
+use vse_ui::Widget;
 use vse_ui::widget::segmented_button::{Entity, SingleSelectModel, SingleSelectModelBuilder};
 use vse_ui::widget::{self, pager, segmented_control, settings};
 use vse_ui::{Composition, Outcome, theme};

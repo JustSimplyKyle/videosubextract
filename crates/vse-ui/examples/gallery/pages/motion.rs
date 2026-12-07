@@ -6,7 +6,8 @@
 
 use crate::Preferences;
 use iced::time::{self, Duration};
-use iced::{Alignment, Fill, Subscription, Widget};
+use iced::{Alignment, Fill, Subscription};
+use vse_ui::Widget;
 use vse_ui::widget::{self, settings, smooth_progress_bar, switch};
 use vse_ui::{Composition, Outcome, theme};
 
@@ -39,7 +40,7 @@ impl Composition for Model {
     type SubscriptionContext<'a> = ();
 
     fn view<'a>(&'a self, preferences: &'a Preferences) -> impl Widget<Message> + 'a {
-        let bar = |label, bar: iced::Element<'a, Message>| {
+        let bar = |label, bar: vse_ui::Element<'a, Message>| {
             widget::row![widget::text(label).width(80), bar]
                 .spacing(theme::spacing().space_s)
                 .align_y(Alignment::Center)

@@ -8,13 +8,15 @@
 //! widget::pager::horizontal(&self.pages).on_activate(Message::SelectPage)
 //! ```
 
-use iced::widget::{Widget, row, space};
+use iced::widget::{row, space};
+
+use crate::Widget;
 use iced::{Alignment, Color};
 
 use super::segmented_button::{Entity, SingleSelectModel};
 use crate::Apply;
 use crate::motion::{Motion, presets};
-use crate::theme::{COSMIC, color};
+use crate::theme::color;
 use crate::widget::{self, button};
 
 #[must_use]
@@ -55,11 +57,7 @@ fn indicator<T>(model: &SingleSelectModel<T>) -> impl Widget<Entity> + '_ {
 
 /// The active page is a wider accent pill; the rest are small neutral dots.
 fn dot<'a>(active: bool, on_press: Entity) -> impl Widget<Entity> + 'a {
-    let (width, tint) = if active {
-        (14., color(COSMIC.accent.base))
-    } else {
-        (6., color(COSMIC.background(false).on).scale_alpha(0.35))
-    };
+    let width = if active { 14. } else { 6. };
 
     iced::widget::transition(
         (width, presets::gentle()),
@@ -69,8 +67,15 @@ fn dot<'a>(active: bool, on_press: Entity) -> impl Widget<Entity> + 'a {
     .apply(button)
     .padding(0)
     .on_press(on_press)
-    .style(move |_, _| button::Style {
-        background: Some(tint.into()),
+    .style(move |theme: &crate::Theme, _| button::Style {
+        background: Some(
+            if active {
+                color(theme.cosmic().accent.base)
+            } else {
+                color(theme.current_container().on).scale_alpha(0.35)
+            }
+            .into(),
+        ),
         border: iced::border::rounded(3),
         text_color: Color::TRANSPARENT,
         ..button::Style::default()

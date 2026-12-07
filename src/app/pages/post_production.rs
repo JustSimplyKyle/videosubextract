@@ -5,13 +5,14 @@ use cosmic::{
     widget::{self, segmented_button::SingleSelectModel},
 };
 use iced::futures::SinkExt;
-use iced::{Alignment, Length, Subscription, Task, Widget};
+use iced::{Alignment, Length, Subscription, Task};
 use rfd::AsyncFileDialog;
 use std::{fmt::Write, path::PathBuf, sync::Arc, time::Duration};
 use videosubextract::config::{ChapterParams, Config, ExtractionTarget};
 use videosubextract::extraction::chapter_writer::{ChapterLocations, EmbedWriter};
 use videosubextract::extraction::chapters::{ChapterOptions, runs_to_chapters};
 use videosubextract::fl;
+use vse_ui::Widget;
 use vse_ui::{
     self as cosmic, Composition,
     widget::{AnimatedDropdown, segmented_button::SingleSelectModelBuilder},

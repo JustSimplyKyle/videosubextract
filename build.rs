@@ -8,7 +8,11 @@ fn main() {
     );
 
     // The headless target compiles sources and headers from sibling components.
-    for component in [&source, &source.join("../IPAlgorithms"), &source.join("../Include")] {
+    for component in [
+        &source,
+        &source.join("../IPAlgorithms"),
+        &source.join("../Include"),
+    ] {
         println!("cargo:rerun-if-changed={}", component.display());
     }
 

@@ -1,10 +1,11 @@
 //! Mutes a closing dialog's content. `opaque` only shields the page below;
 //! the content itself still receives events and would emit messages.
 
+use crate::Theme;
 use iced::advanced::shell::Bus;
 use iced::advanced::widget::{Meta, Operation, Tree, tree};
 use iced::advanced::{Layout, Shell, Widget, layout, mouse, overlay, renderer};
-use iced::{Event, Length, Rectangle, Size, Theme, Vector};
+use iced::{Event, Length, Rectangle, Size, Vector};
 
 /// Passes events to `content` but drops its messages and overlays while closed.
 /// The tree is the content's own, so toggling the gate keeps child state.

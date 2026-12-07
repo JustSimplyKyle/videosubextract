@@ -1,9 +1,10 @@
 //! Apply COSMIC color transitions to a fully configured native pick list.
 
 use super::animate::Animated;
+use crate::Theme;
 use crate::motion::{Mix, mix_oklab};
+use iced::Background;
 use iced::widget::pick_list::{PickList, Style};
-use iced::{Background, Theme};
 use std::borrow::Borrow;
 
 pub type AnimatedDropdown<'a, T, L, V, Message> =

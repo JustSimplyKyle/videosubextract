@@ -370,8 +370,9 @@ mod tests {
         tree.diff(widget);
     }
 
+    use crate::Theme;
     use iced::advanced::shell::{Bus, Waker};
-    use iced::{Color, Point, Theme, time::Duration};
+    use iced::{Color, Point, time::Duration};
 
     // A different widget, style, and theme exercise the generic wrapper.
     struct ColorProbe {
@@ -640,7 +641,7 @@ mod tests {
         control.draw(
             tree,
             &mut (),
-            &Theme::Dark,
+            &Theme::dark(),
             &renderer::Style::default(),
             Layout::new(tree.size),
             mouse::Cursor::Unavailable,
@@ -770,7 +771,7 @@ mod tests {
                     control.draw(
                         &tree,
                         &mut (),
-                        &Theme::Dark,
+                        &Theme::dark(),
                         &renderer::Style::default(),
                         layout,
                         cursor,
@@ -788,7 +789,7 @@ mod tests {
                 .0
                 .borrow();
             let pressed = crate::theme::segmented_button(
-                &Theme::Dark,
+                &Theme::dark(),
                 Status::Pressed,
                 index == 1,
                 index == 0,
@@ -922,7 +923,7 @@ mod tests {
             control.draw(
                 tree,
                 &mut (),
-                &Theme::Dark,
+                &Theme::dark(),
                 &renderer::Style::default(),
                 layout,
                 cursor,
@@ -931,8 +932,8 @@ mod tests {
             redraw
         };
         frame(&mut control, &mut tree, now, mouse::Cursor::Unavailable);
-        let active = crate::theme::pick_list::standard(&Theme::Dark, Status::Active);
-        let hovered = crate::theme::pick_list::standard(&Theme::Dark, Status::Hovered);
+        let active = crate::theme::pick_list::standard(&Theme::dark(), Status::Active);
+        let hovered = crate::theme::pick_list::standard(&Theme::dark(), Status::Hovered);
         assert_ne!(active.border.color, hovered.border.color);
         frame(&mut control, &mut tree, now, inside());
         frame(

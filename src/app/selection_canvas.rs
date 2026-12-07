@@ -637,7 +637,7 @@ impl SelectionView<'_> {
     }
 }
 
-impl canvas::Program<Message> for SelectionProgram {
+impl canvas::Program<Message, vse_ui::Theme> for SelectionProgram {
     type State = SelectionCanvas;
 
     fn update(
@@ -654,7 +654,7 @@ impl canvas::Program<Message> for SelectionProgram {
         &self,
         state: &Self::State,
         renderer: &iced::Renderer,
-        _theme: &iced::Theme,
+        _theme: &vse_ui::Theme,
         bounds: Rectangle,
         _cursor: mouse::Cursor,
     ) -> Vec<canvas::Geometry> {

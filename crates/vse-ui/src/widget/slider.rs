@@ -7,10 +7,10 @@
 pub use iced::widget::slider::*;
 
 use super::animate::Animated;
+use crate::Theme;
 use crate::motion::Mix;
 use crate::motion::mix_oklab;
 use crate::motion::style::{lerp, mix_background, mix_border};
-use iced::Theme;
 
 impl Mix for Style {
     fn mix(&self, to: &Self, progress: f32) -> Self {
@@ -70,7 +70,7 @@ mod tests {
 
     #[test]
     fn the_handle_grows_toward_its_hovered_radius() {
-        let theme = Theme::Dark;
+        let theme = Theme::dark();
         let active = crate::theme::slider::standard(&theme, Status::Active);
         let hovered = crate::theme::slider::standard(&theme, Status::Hovered);
         let HandleShape::Circle { radius } = active.mix(&hovered, 0.5).handle.shape else {

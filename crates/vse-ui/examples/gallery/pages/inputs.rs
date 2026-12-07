@@ -4,7 +4,8 @@
 //! reported with `?`, async work run with [`Outcome::Run`], and an event for
 //! the parent when that work comes back.
 
-use iced::{Alignment, Length, Subscription, Task, Widget};
+use iced::{Alignment, Length, Subscription, Task};
+use vse_ui::Widget;
 use vse_ui::widget::{
     self, AnimatedDropdown, AnimatedSlider, AnimatedTextEditor, AnimatedTextInput, settings,
     text_editor,

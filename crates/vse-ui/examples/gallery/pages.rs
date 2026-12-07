@@ -11,7 +11,8 @@ pub mod navigation;
 pub mod overlays;
 
 use crate::Preferences;
-use iced::{Length, Subscription, Widget};
+use iced::{Length, Subscription};
+use vse_ui::Widget;
 use vse_ui::{Apply, Composition, Outcome, theme, widget};
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]

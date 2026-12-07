@@ -2,7 +2,9 @@
 
 use std::rc::Rc;
 
-use iced::widget::{Widget, column, container, row, text};
+use iced::widget::{column, row, text};
+
+use crate::Widget;
 use iced::{Fill, Length};
 
 /// Maps state emitted by a component into its parent's message type.
@@ -15,9 +17,13 @@ pub fn dialog<'a, Message: 'a>(
     close: impl Widget<Message> + 'a,
 ) -> impl Widget<Message> + 'a {
     let actions = row![iced::widget::Space::new().width(Fill), close];
-    container(column![text(title.into()).size(20), body, actions].spacing(24))
-        .padding(24)
-        .width(570)
-        .height(Length::Shrink)
-        .style(crate::theme::container::dialog)
+    // Dialogs sit on the primary surface; fields inside them match it.
+    crate::widget::layer_container(
+        crate::theme::Layer::Primary,
+        column![text(title.into()).size(20), body, actions].spacing(24),
+    )
+    .padding(24)
+    .width(570)
+    .height(Length::Shrink)
+    .style(crate::theme::container::dialog)
 }

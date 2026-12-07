@@ -7,17 +7,18 @@
 //! ```
 //! use vse_ui::widget::smooth_progress_bar;
 //!
-//! fn status<Message: 'static>(done: f32) -> impl iced::Widget<Message, vse_ui::Theme> {
+//! fn status<Message: 'static>(done: f32) -> impl vse_ui::Widget<Message> {
 //!     smooth_progress_bar(0.0..=1.0, done).length(iced::Fill).build()
 //! }
 //! ```
 
 pub use iced::widget::progress_bar::*;
 
+use crate::Theme;
 use crate::motion::{Motion, SpringConfig};
+use iced::Length;
 use iced::advanced::{Widget, renderer};
 use iced::widget::{progress_bar, transition};
-use iced::{Length, Theme};
 use std::ops::RangeInclusive;
 
 /// Creates a progress bar whose drawn value springs toward `value`.
