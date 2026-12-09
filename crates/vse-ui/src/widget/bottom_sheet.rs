@@ -222,13 +222,27 @@ impl SheetMotion {
     }
 }
 
+#[derive(Copy, Clone)]
+struct MotionValue {
+    target_height: f32,
+    live_drag: bool,
+    backdrop_open: bool,
+    flick_id: u64,
+    flick_from: f32,
+}
+
 impl transition::Program for SheetMotion {
-    /// `(target_height, live_drag, flick_id, flick_from, backdrop_open)`
-    type Value = (f32, bool, u64, f32, bool);
+    type Value = MotionValue;
 
     fn go(
         &mut self,
-        (target, live_drag, flick_id, flick_from, backdrop_open): Self::Value,
+        MotionValue {
+            target_height,
+            live_drag,
+            backdrop_open,
+            flick_id,
+            flick_from,
+        }: Self::Value,
         now: Instant,
     ) {
         self.backdrop
@@ -237,21 +251,21 @@ impl transition::Program for SheetMotion {
 
         if live_drag {
             self.flick_id = flick_id;
-            self.height.snap_to(target);
+            self.height.snap_to(target_height);
             return;
         }
         if flick_id != self.flick_id {
             self.flick_id = flick_id;
             self.height.snap_to(flick_from);
-            self.height.retarget(target, now);
+            self.height.retarget(target_height, now);
             self.height.advance(now);
             return;
         }
         if self.height.is_animating() {
-            self.height.retarget(target, now);
+            self.height.retarget(target_height, now);
             self.height.advance(now);
         } else {
-            self.height.snap_to(target);
+            self.height.snap_to(target_height);
         }
     }
 
@@ -383,32 +397,27 @@ where
     fn view(&self, state: &Self::State) -> impl Widget<Self::Event, Theme, Renderer> + 'a {
         let minimum_height = self.minimum_height;
         let handle_height = self.handle_height;
+
         let target_height = state.sheet_height.unwrap_or(minimum_height);
         let live_drag = state.drag.is_some_and(|drag| drag.last_sample.is_some());
         let backdrop_open = live_drag || target_height > minimum_height + HEIGHT_EPSILON;
         let (flick_id, flick_from) = state.flick.unwrap_or((0, target_height));
+
         let foreground = Rc::clone(&self.foreground);
         let style = Rc::clone(&self.style);
 
         let overlay = transition(
-            (
+            MotionValue {
                 target_height,
                 live_drag,
+                backdrop_open,
                 flick_id,
                 flick_from,
-                backdrop_open,
-            ),
+            },
             move || SheetMotion::new(minimum_height),
             move |anim, _| {
-                let sheet_height = if live_drag {
-                    target_height
-                } else if anim.flick_id != flick_id {
-                    flick_from
-                } else if anim.height.is_animating() {
-                    anim.height.value()
-                } else {
-                    target_height
-                };
+                let sheet_height = anim.height.value();
+
                 let backdrop_alpha = anim.backdrop.value().clamp(0.0, 1.0);
 
                 let grab = mouse_area(handle(handle_height, Rc::clone(&style)))
