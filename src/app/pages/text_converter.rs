@@ -59,11 +59,11 @@ pub struct ConversionHandle {
     requests: async_channel::Sender<ConvertRequest>,
 }
 
-impl Default for ConversionHandle {
-    fn default() -> Self {
-        Self::spawn()
-    }
-}
+// impl Default for ConversionHandle {
+//     fn default() -> Self {
+//         Self::spawn()
+//     }
+// }
 
 impl ConversionHandle {
     pub fn spawn() -> Self {

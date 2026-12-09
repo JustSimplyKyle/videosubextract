@@ -1,9 +1,9 @@
+use crate::Apply;
 use eyre::Result;
 use image::DynamicImage;
 use manganis::{Asset, asset};
 use serde::{Deserialize, Serialize};
 use std::sync::OnceLock;
-use vse_ui::Apply;
 
 pub mod plugin_loader;
 

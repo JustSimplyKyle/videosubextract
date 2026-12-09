@@ -1,4 +1,4 @@
-use crate::{app::Outcome, apply_traits::ApplyConditional};
+use crate::app::Outcome;
 use iced::Color;
 use iced::font::Weight;
 use std::sync::LazyLock;
@@ -7,6 +7,7 @@ use vse_core::config::{
 };
 use vse_core::native_video_sub_finder::NativeSearchParams;
 use vse_core::ocr::OcrModel;
+use vse_ui::ApplyConditional;
 use vse_ui::theme::WithRadius;
 use vse_ui::widget::{AnimatedDropdown, Breakpoint};
 use vse_ui::{Composition, icon_button};
@@ -221,8 +222,7 @@ impl Model {
             Message::VideoPlayer(message) => self
                 .video_player
                 .update(message, ())
-                .map(Message::VideoPlayer)
-                .passthrough(),
+                .map_message(Message::VideoPlayer)?,
             Message::CopySelectionDimensions(dimensions) => {
                 Outcome::Event(Event::CopySelectionDimensions(dimensions))
             }

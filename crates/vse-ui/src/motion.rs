@@ -167,6 +167,14 @@ pub mod presets {
     pub fn slow() -> SpringConfig {
         SpringConfig::from_physical(1.0, 80.0, 20.0)
     }
+
+    /// Kinetic scrolling for [`Motion::fling`]: critically damped with natural
+    /// frequency `rate`, so velocity decays as `e^(-rate·t)`, like friction.
+    ///
+    /// About 2/s matches iOS's normal deceleration; 10/s its "fast" one.
+    pub fn fling(rate: f64) -> SpringConfig {
+        SpringConfig::from_physical(1.0, rate * rate, 2.0 * rate)
+    }
 }
 
 /// A scalar spring and its clock, suitable for persistent component state.
@@ -293,6 +301,27 @@ impl Motion {
             self.advance(now);
             self.spring.set_target(target);
         }
+    }
+
+    /// Coast from the current position at `velocity` (units per second) and
+    /// return where it comes to rest.
+    ///
+    /// With a critically damped spring of natural frequency ω, such as
+    /// [`presets::fling`], starting at `velocity` toward a target `velocity / ω`
+    /// ahead gives `x(t) = target − (velocity / ω)·e^(−ωt)`: velocity decays
+    /// exponentially and never overshoots, as under pure friction. Other
+    /// configurations still end at the returned rest point, but pull or
+    /// overshoot on the way.
+    ///
+    /// The rest point is an ordinary target: call [`retarget`](Self::retarget)
+    /// afterwards to clamp it to bounds or snap it to a page, keeping velocity.
+    pub fn fling(&mut self, velocity: f32, now: Instant) -> f32 {
+        self.advance(now);
+        let omega = self.spring.config().angular_frequency() as f32;
+        let rest = self.value() + velocity / omega;
+        self.spring.set_target(rest);
+        self.spring.set_velocity(velocity);
+        rest
     }
 }
 
@@ -518,6 +547,34 @@ mod tests {
                 (motion.value(), motion.velocity())
             })
             .collect()
+    }
+
+    #[test]
+    fn fling_decays_like_friction_and_rests_at_the_projection() {
+        let now = Instant::now();
+        let rate = 4.0;
+        let mut motion = Motion::new_with_config(100.0, presets::fling(rate)).with_epsilon(0.5);
+        let rest = motion.fling(2000.0, now);
+        assert_eq!(rest, 100.0 + 2000.0 / rate as f32);
+
+        let mut previous = motion.value();
+        for ms in (16..2000).step_by(16) {
+            motion.advance(now + Duration::from_millis(ms));
+            let t = ms as f32 / 1000.0;
+            let expected = 2000.0 * (-(rate as f32) * t).exp();
+            if motion.is_animating() {
+                assert!(
+                    (motion.velocity() - expected).abs() < expected * 1e-3 + 1e-3,
+                    "at {ms} ms: velocity {} vs {expected}",
+                    motion.velocity(),
+                );
+            }
+            assert!(motion.value() >= previous, "never reverses");
+            assert!(motion.value() <= rest, "never overshoots");
+            previous = motion.value();
+        }
+        assert!(!motion.is_animating());
+        assert_eq!(motion.value(), rest);
     }
 
     #[test]

@@ -475,7 +475,7 @@ impl Composition for Model {
                     self.0 = None;
                     return Outcome::Error(eyre::eyre!("video playback failed: {error}"));
                 }
-                player.update(message).map(Message::Playback)
+                player.update(message).map_message(Message::Playback)
             }
         }
     }

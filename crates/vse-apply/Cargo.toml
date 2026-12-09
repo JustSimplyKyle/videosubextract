@@ -1,0 +1,9 @@
+[package]
+name = "vse-apply"
+version = "0.1.0"
+edition = "2024"
+license = "MPL-2.0"
+description = "Method-chain helpers (`apply`, `apply_if`, …) shared by the VideoSubExtract crates"
+publish = false
+
+[dependencies]

@@ -144,22 +144,28 @@ impl Composition for Pages {
                 let controls::Event::Pressed(label) = self
                     .controls
                     .update(message, preferences)
-                    .map(Message::Controls)?;
+                    .map_message(Message::Controls)?;
                 Outcome::Event(Event::Toast(format!("Pressed “{label}”")))
             }
             Message::Inputs(message) => {
-                let inputs::Event::Saved(summary) =
-                    self.inputs.update(message, ()).map(Message::Inputs)?;
+                let inputs::Event::Saved(summary) = self
+                    .inputs
+                    .update(message, ())
+                    .map_message(Message::Inputs)?;
                 Outcome::Event(Event::Toast(summary))
             }
             Message::Motion(message) => {
-                let motion::Event::Finished =
-                    self.motion.update(message, ()).map(Message::Motion)?;
+                let motion::Event::Finished = self
+                    .motion
+                    .update(message, ())
+                    .map_message(Message::Motion)?;
                 Outcome::Event(Event::Toast("Background work finished".to_owned()))
             }
             Message::Overlays(message) => {
-                let overlays::Event::OpenDialog =
-                    self.overlays.update(message, ()).map(Message::Overlays)?;
+                let overlays::Event::OpenDialog = self
+                    .overlays
+                    .update(message, ())
+                    .map_message(Message::Overlays)?;
                 Outcome::Event(Event::OpenDemoDialog)
             }
             // A page without events (`Event = !`) can hand its outcome
@@ -167,7 +173,7 @@ impl Composition for Pages {
             Message::Navigation(message) => self
                 .navigation
                 .update(message, ())
-                .map(Message::Navigation)
+                .map_message(Message::Navigation)
                 .passthrough(),
         }
     }

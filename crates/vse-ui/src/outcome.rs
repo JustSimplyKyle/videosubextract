@@ -20,9 +20,25 @@ pub enum Outcome<Message, Event = !, Error = eyre::Report> {
     Error(Error),
 }
 
+impl<M: 'static + Send, E, Error> Outcome<M, E, Error> {
+    /// Adds a task that has the same message type to the outcome, batching previously ran task, and passing through event
+    pub fn batch(
+        self,
+        tasks: impl IntoIterator<Item = Task<M>>,
+        mut message_event: impl FnMut(E) -> M,
+    ) -> Outcome<M, E, Error> {
+        match self {
+            Self::None => Outcome::Run(Task::batch(tasks)),
+            Self::Run(x) => Outcome::Run(Task::batch(tasks).chain(x)),
+            Self::Event(e) => Outcome::Run(Task::batch(tasks).chain(Task::done(message_event(e)))),
+            x @ Self::Error(_) => x,
+        }
+    }
+}
+
 impl<M, E, Error> Outcome<M, E, Error> {
     /// Maps the message type of [`Outcome::Run`], leaving other variants untouched.
-    pub fn map<N>(self, f: impl FnMut(M) -> N + Send + 'static) -> Outcome<N, E, Error>
+    pub fn map_message<N>(self, f: impl FnMut(M) -> N + Send + 'static) -> Outcome<N, E, Error>
     where
         M: Send + 'static,
         N: Send + 'static,
@@ -32,6 +48,15 @@ impl<M, E, Error> Outcome<M, E, Error> {
             Self::Run(task) => Outcome::Run(task.map(f)),
             Self::Event(event) => Outcome::Event(event),
             Self::Error(error) => Outcome::Error(error),
+        }
+    }
+    /// Maps the event type of [`Outcome::Event`], leaving other variants untouched.
+    pub fn map_event<F>(self, f: impl FnOnce(E) -> F) -> Outcome<M, F, Error> {
+        match self {
+            Self::None => Outcome::None,
+            Self::Run(t) => Outcome::Run(t),
+            Self::Event(e) => Outcome::Event(f(e)),
+            Self::Error(e) => Outcome::Error(e),
         }
     }
 

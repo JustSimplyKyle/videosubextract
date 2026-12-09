@@ -1,3 +1,18 @@
+//! Method-chain helpers shared by the VideoSubExtract crates.
+//!
+//! This crate has no dependencies, so `vse-core` and `vse-ui` can both
+//! re-export it without depending on each other.
+
+/// Apply a closure to a value while preserving method-chain syntax.
+pub trait Apply: Sized {
+    fn apply<T>(self, f: impl FnOnce(Self) -> T) -> T {
+        f(self)
+    }
+}
+
+impl<T> Apply for T {}
+
+/// Apply a closure only when a condition holds, keeping the value otherwise.
 pub trait ApplyConditional: Sized {
     #[must_use]
     fn apply_if(self, flag: bool, f: impl FnOnce(Self) -> Self) -> Self {

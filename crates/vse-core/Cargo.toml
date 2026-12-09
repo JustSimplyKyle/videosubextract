@@ -6,6 +6,7 @@ license = "MPL-2.0"
 description = "Subtitle and chapter extraction for VideoSubExtract, independent of the GUI"
 
 [dependencies]
+vse-apply = { path = "../vse-apply" }
 eyre = "0.6.12"
 ffmpeg-the-third = "6.0.0"
 futures = "0.3"
@@ -24,7 +25,6 @@ image = "0.25.10"
 ffmpeg-sidecar = "2.5.2"
 libloading = "0.9.0"
 cosmic-config = { path = "../../../libcosmic/cosmic-config", default-features = false, features = ["macro"] }
-vse-ui = { path = "../vse-ui" }
 dioxus-asset-resolver = { version = "0.7.10", features = ["native"] }
 manganis = "0.7.10"
 pest = "2.9.2"

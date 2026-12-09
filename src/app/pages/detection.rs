@@ -20,13 +20,12 @@ use super::text_converter::{ConversionConfig, ConversionHandle, ConversionInput}
 use crate::app::Outcome;
 use cosmic::widget::text_editor;
 use cosmic::{Apply, Element};
+use iced::Alignment;
 use iced::futures::StreamExt;
 use iced::widget::operation::Animation;
 use image::RgbaImage;
 use indexmap::IndexMap;
-use vse_core::config::{
-    ChapterParams, ExtractionTarget, ProcessingResolution, SubtitleDetector,
-};
+use vse_core::config::{ChapterParams, ExtractionTarget, ProcessingResolution, SubtitleDetector};
 use vse_core::extraction::{self, OcrHandle, Request as ExtractionRequest, Subtitle};
 use vse_core::native_video_sub_finder::NativeSearchParams;
 use vse_core::ocr::OcrModel;
@@ -35,6 +34,7 @@ use vse_ui::widget::{AnimatedTextEditor, Viewport};
 use vse_ui::{self as cosmic, Composition, icon_button};
 
 use crate::app::*;
+use std::cell::OnceCell;
 use std::time::Duration;
 
 const JUMP_TO_END_DELAY: Duration = Duration::from_secs(3);
@@ -238,7 +238,6 @@ impl std::ops::Index<usize> for DetectedTexts {
     }
 }
 
-#[derive(Default)]
 pub struct Model {
     pub state: State,
     pub search_gen: usize,
@@ -828,7 +827,25 @@ impl Model {
         Self {
             target,
             converter,
-            ..Self::default()
+            state: Default::default(),
+            search_gen: Default::default(),
+            search_path: Default::default(),
+            search_selection: Default::default(),
+            search_ocr: Default::default(),
+            search_detector: Default::default(),
+            native_search_params: Default::default(),
+            post_ocr_processing: Default::default(),
+            processing_resolution: Default::default(),
+            chapter_params: Default::default(),
+            results: Default::default(),
+            current_timestamp: Default::default(),
+            progress_bar: Default::default(),
+            table: Default::default(),
+            next_result_id: Default::default(),
+            zoomed_result_id: Default::default(),
+            edit_history: Default::default(),
+            conversion_config: Default::default(),
+            reconvert_task: Default::default(),
         }
     }
 
@@ -859,15 +876,17 @@ impl Model {
         let config = self.conversion_config;
         let input = result.conversion_input();
         Outcome::Run(
-            Task::future(async move { converter.convert_one(config, input).await }).then(|output| {
-                output.map_or_else(Task::none, |output| {
-                    Task::done(Message::Transformed {
-                        id: output.id,
-                        text_generation: output.text_generation,
-                        text: output.text,
+            Task::future(async move { converter.convert_one(config, input).await }).then(
+                |output| {
+                    output.map_or_else(Task::none, |output| {
+                        Task::done(Message::Transformed {
+                            id: output.id,
+                            text_generation: output.text_generation,
+                            text: output.text,
+                        })
                     })
-                })
-            }),
+                },
+            ),
         )
     }
 
@@ -1368,7 +1387,7 @@ mod tests {
 
     #[test]
     fn post_ocr_processing_merges_adjacent_duplicate_text() {
-        let mut model = Model::default();
+        let mut model = Model::new(ExtractionTarget::Subtitles, ConversionHandle::spawn());
         let config = Config::default();
 
         model.update(detection(0, 1, "same text", false), &config);
@@ -1383,7 +1402,7 @@ mod tests {
 
     #[test]
     fn post_ocr_processing_can_be_disabled() {
-        let mut model = Model::default();
+        let mut model = Model::new(ExtractionTarget::Subtitles, ConversionHandle::spawn());
         let config = Config {
             post_ocr_processing: false,
             ..Config::default()
@@ -1396,7 +1415,7 @@ mod tests {
     }
 
     fn model_with_three_results() -> (Model, Config, [DetectedTextId; 3]) {
-        let mut model = Model::default();
+        let mut model = Model::new(ExtractionTarget::Subtitles, ConversionHandle::spawn());
         let config = Config::default();
 
         model.update(detection(0, 1, "first", false), &config);
@@ -1510,7 +1529,7 @@ mod tests {
 
     #[test]
     fn insert_and_edit_dispatch_conversion_when_active_but_cursor_move_does_not() {
-        let mut model = Model::default();
+        let mut model = Model::new(ExtractionTarget::Subtitles, ConversionHandle::spawn());
         let config = Config::default();
 
         // Inactive config dispatches no task on insert.
@@ -1573,7 +1592,7 @@ mod tests {
 
     #[test]
     fn disabling_conversion_clears_transformed_text_and_rejects_stale_replies() {
-        let mut model = Model::default();
+        let mut model = Model::new(ExtractionTarget::Subtitles, ConversionHandle::spawn());
         let config = Config::default();
         model.update(detection(0, 1, "汉字", false), &config);
         let id = model.results[0].id;

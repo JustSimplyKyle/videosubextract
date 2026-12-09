@@ -2,6 +2,8 @@
 
 //! Core subtitle and chapter extraction logic, independent of the GUI.
 
+pub use vse_apply::{Apply, ApplyConditional};
+
 pub mod config;
 pub mod extraction;
 pub mod i18n;

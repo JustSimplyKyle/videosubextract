@@ -172,7 +172,11 @@ impl Composition for Pages {
                 Outcome::None
             }
             Message::Prepare(message) => {
-                match self.prepare.update(message, config).map(Message::Prepare)? {
+                match self
+                    .prepare
+                    .update(message, config)
+                    .map_message(Message::Prepare)?
+                {
                     prepare::Event::StartSubtitleSearch(path, selection) => {
                         match config.extraction_target {
                             ExtractionTarget::Subtitles => {
@@ -196,7 +200,7 @@ impl Composition for Pages {
                 let event = self
                     .subtitle
                     .update(message, config)
-                    .map(Message::Subtitle)?;
+                    .map_message(Message::Subtitle)?;
                 self.handle_detection_event(event, config);
                 Outcome::None
             }
@@ -204,7 +208,7 @@ impl Composition for Pages {
                 let event = self
                     .chapters
                     .update(message, config)
-                    .map(Message::Chapters)?;
+                    .map_message(Message::Chapters)?;
                 self.handle_detection_event(event, config);
                 Outcome::None
             }
@@ -218,7 +222,7 @@ impl Composition for Pages {
                 match self
                     .post_production
                     .update(message, sources)
-                    .map(Message::PostProduction)?
+                    .map_message(Message::PostProduction)?
                 {
                     post_production::Event::Toast(message) => Outcome::Event(Event::Toast(message)),
                     post_production::Event::ConversionConfigChanged(conversion) => {

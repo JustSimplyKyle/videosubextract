@@ -3,7 +3,6 @@
 use vse_core::{i18n, native_video_sub_finder};
 
 mod app;
-pub mod apply_traits;
 mod cli;
 
 fn main() -> eyre::Result<()> {

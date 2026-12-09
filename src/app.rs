@@ -6,20 +6,17 @@ pub mod settings;
 pub mod toast;
 pub mod video_player_widget;
 
+use iced::{Length, Subscription, Task};
 use pages::{Page, Pages};
 
 use async_channel::{Receiver, Sender};
 use cosmic_config::{self, CosmicConfigEntry};
 use futures::SinkExt;
-pub(crate) use iced::{Alignment, Length, Subscription, Task};
 use std::sync::LazyLock;
 use std::{sync::Arc, time::Duration};
 use vse_core::config::Config;
 use vse_core::{fl, i18n};
-pub(crate) use vse_ui::Widget;
-pub(crate) use vse_ui::widget;
-pub(crate) use vse_ui::widget::icon;
-use vse_ui::{Apply, Composition, icon_button, shell, theme};
+use vse_ui::{Apply, Composition, Widget, icon_button, shell, theme, widget};
 
 pub use vse_ui::Outcome;
 

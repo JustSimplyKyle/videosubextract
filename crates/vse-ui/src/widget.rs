@@ -75,6 +75,9 @@ pub use keep_alive::{KeepAlive, keep_alive};
 pub mod swipe_helper;
 pub use swipe_helper::{SwipeHelper, swipe_helper};
 
+pub mod kinetic_scrollable;
+pub use kinetic_scrollable::{KineticScrollable, kinetic_scrollable};
+
 pub use freedesktop_icon_assets::icon;
 pub use tooltip::{Tooltip, tooltip};
 
